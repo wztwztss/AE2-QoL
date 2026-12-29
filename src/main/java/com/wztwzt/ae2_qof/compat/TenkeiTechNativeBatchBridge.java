@@ -2,6 +2,7 @@ package com.wztwzt.ae2_qof.compat;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 
 import net.minecraft.inventory.InventoryCrafting;
 
@@ -13,138 +14,146 @@ import appeng.api.networking.energy.IEnergyGrid;
 import appeng.me.cache.CraftingGridCache;
 
 /**
- * 反射桥接 TenkeiTech 1.1.x 注入到 {@code CraftingCPUCluster} 的原生批量实现。
- *
- * <p>
- * 背景：TenkeiTech 的多轮发配是 vanilla {@code executeCrafting} 方法体内的 {@code @Redirect}
- * （{@code tenkeitech$pushPatternBatch}）。AE2-QoL 的智能倍增在 HEAD 处 cancel 整个 tick，
- * 方法体因此不再执行——当玩家关闭这三台的开关时，若不主动调用对方实现，
- * 它们就只剩“一次一轮”。本桥只在该开关显式关闭时使用，用来真正恢复它本身的机制。
- *
- * <p>
- * 依赖判定按“方法名后缀 + 完整参数描述符”匹配（不硬绑方法全名），并缓存反射结果；
- * 找不到时只打一次日志并返回 {@link #UNAVAILABLE}，由调用方降级为原版单轮推送。
- *
- * <p>
- * 返回值约定：
- * <ul>
- * <li>{@code > 0}：原生实现已接收，值为它本轮实际发配的轮数（factor）；</li>
- * <li>{@code 0}：已尝试但被拒绝（或调用中抛异常），调用方按原版语义本轮不再重试；</li>
- * <li>{@link #UNAVAILABLE}：对方实现不存在，调用方退回单轮 {@code pushPattern}。</li>
- * </ul>
+ * 反射桥接 TenkeiTech 的原生批量推送。旧版是五参数 Redirect，1.1.7 已改成六参数
+ * WrapOperation。AE2-QoL 取消原 executeCrafting 时，无法获得原 Mixin 调用链，
+ * 因而仅为该原生方法提供与当前自定义路径相同的 medium.pushPattern 直接调用。
  */
 public final class TenkeiTechNativeBatchBridge {
 
-    /** 不可用：调用方应退回原版单轮推送。 */
     public static final long UNAVAILABLE = -1L;
-
     private static final String METHOD_NAME_SUFFIX = "$pushPatternBatch";
     private static final String FACTOR_FIELD_SUFFIX = "$batchFactor";
+    private static final String CLEAR_METHOD_SUFFIX = "$clearBatch";
+    private static final String OPERATION_CLASS = "com.llamalad7.mixinextras.injector.wrapoperation.Operation";
 
-    private static boolean resolved;
-    private static Method pushPatternBatch;
-    private static Field batchFactor;
     private static boolean missingLogged;
-    private static boolean invokeFailureLogged;
     private static boolean successLogged;
+
+    private static final class Binding {
+
+        final Method push;
+        final Field factor;
+        final Method clear;
+        final Object operation;
+
+        Binding(Method push, Field factor, Method clear, Object operation) {
+            this.push = push;
+            this.factor = factor;
+            this.clear = clear;
+            this.operation = operation;
+        }
+    }
+
+    private static final ClassValue<Binding> BINDINGS = new ClassValue<Binding>() {
+
+        @Override
+        protected Binding computeValue(Class<?> type) {
+            return resolve(type);
+        }
+    };
 
     private TenkeiTechNativeBatchBridge() {}
 
     /**
-     * 尝试调用 TenkeiTech 的原生批量发配。
-     *
-     * @param cluster           {@code CraftingCPUCluster} 实例（this）
-     * @param medium            样板介质（必须是 TenkeiTech 自带模板仓）
-     * @param details           样板
-     * @param craftingTable     仅含 1 轮原料的 ME 合成桌（对方实现会自行放大）
-     * @param energyGrid        能量网
-     * @param craftingGridCache 合成网格缓存
-     * @return 见类注释的返回值约定
+     * 正数：实际执行轮数（long，不能默默截断）；0：明确拒绝；
+     * UNAVAILABLE：在调用前发现缺少兼容签名，可安全降级至单轮。
+     * 已尝试调用后抛异常时状态不确定，必须上抛给 CPU 暂停，不能当作拒绝自动退料或重试。
      */
     public static long tryPushNativeBatch(Object cluster, ICraftingMedium medium, ICraftingPatternDetails details,
         InventoryCrafting craftingTable, IEnergyGrid energyGrid, CraftingGridCache craftingGridCache) {
-        resolve(cluster);
-        if (pushPatternBatch == null) {
+        Binding binding = cluster == null ? null : BINDINGS.get(cluster.getClass());
+        if (binding == null) {
             if (!missingLogged) {
                 missingLogged = true;
-                MyMod.LOG.info("[AE2QoL] 未找到 TenkeiTech 原生批量方法（*{}），三台自带模板仓关闭开关时降级为单轮推送", METHOD_NAME_SUFFIX);
+                MyMod.LOG.warn("[AE2QoL] TenkeiTech native batching unavailable: no verified push/factor/clear binding");
             }
             return UNAVAILABLE;
         }
+
         try {
-            final Object accepted = pushPatternBatch
-                .invoke(cluster, medium, details, craftingTable, energyGrid, craftingGridCache);
-            if (!(accepted instanceof Boolean) || !((Boolean) accepted).booleanValue()) {
-                return 0L;
-            }
-            long factor = 1L;
-            if (batchFactor != null) {
-                factor = batchFactor.getLong(cluster);
-                if (factor <= 1L) {
-                    factor = 1L;
-                }
-            }
-            // 成功路径留一条一次性痕迹：否则“关闭开关是否真的回退到对方批量”只能靠肉眼数物品。
+            Object accepted = binding.operation == null
+                ? binding.push.invoke(cluster, medium, details, craftingTable, energyGrid, craftingGridCache)
+                : binding.push.invoke(cluster, medium, details, craftingTable, binding.operation, energyGrid,
+                    craftingGridCache);
+            if (!(accepted instanceof Boolean)) throw new IllegalStateException("Invalid native batch result");
+            long factor = ((Boolean) accepted) ? binding.factor.getLong(cluster) : 0L;
+            if (((Boolean) accepted) && factor < 1L) throw new IllegalStateException("Invalid native batch factor");
+
+            // 本自定义循环自行记账，不会运行原方法的后续 scaleExpectedOutputs，必须清理批次标记。
+            binding.clear.invoke(cluster);
             if (factor > 1L && !successLogged) {
                 successLogged = true;
-                MyMod.LOG.info(
-                    "[AE2QoL] 已回退到 TenkeiTech 原生批量（{}）：本轮 factor={}",
-                    medium.getClass()
-                        .getSimpleName(),
-                    factor);
+                MyMod.LOG.info("[AE2QoL] TenkeiTech native batch restored, factor={}", factor);
             }
             return factor;
-        } catch (Throwable t) {
-            // 对方在拒绝路径里已自行还原合成桌并退回额外原料；此处不再重试，避免重复推送。
-            if (!invokeFailureLogged) {
-                invokeFailureLogged = true;
-                MyMod.LOG.warn("[AE2QoL] 调用 TenkeiTech 原生批量失败，本轮按拒绝处理（不重试）", t);
-            }
-            return 0L;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            throw new IllegalStateException(
+                "TenkeiTech batch invocation may have mutated inputs; do not automatically replay or refund", e);
         }
     }
 
-    private static void resolve(Object cluster) {
-        if (resolved) {
-            return;
-        }
-        resolved = true;
-        if (cluster == null) {
-            return;
-        }
-        final Class<?> type = cluster.getClass();
-        for (Method method : type.getDeclaredMethods()) {
-            if (!method.getName()
-                .endsWith(METHOD_NAME_SUFFIX)) {
-                continue;
+    private static Binding resolve(Class<?> type) {
+        // Mixin 私有方法可能声明在 CPU 的父类上；每个 CPU 运行时类型独立缓存。
+        try {
+            for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
+                Method legacy = null;
+                Method current = null;
+                Method clear = null;
+                Field factor = null;
+                for (Method method : owner.getDeclaredMethods()) {
+                    String name = method.getName();
+                    if (name.endsWith(CLEAR_METHOD_SUFFIX) && method.getParameterCount() == 0
+                        && method.getReturnType() == void.class) {
+                        clear = method;
+                    }
+                    if (!name.endsWith(METHOD_NAME_SUFFIX) || method.getReturnType() != boolean.class) continue;
+                    Class<?>[] params = method.getParameterTypes();
+                    if (params.length < 5 || params[0] != ICraftingMedium.class
+                        || params[1] != ICraftingPatternDetails.class || params[2] != InventoryCrafting.class) continue;
+                    if (params.length == 5 && params[3] == IEnergyGrid.class && params[4] == CraftingGridCache.class) {
+                        legacy = method;
+                    } else if (params.length == 6 && OPERATION_CLASS.equals(params[3].getName())
+                        && params[3].isInterface() && params[4] == IEnergyGrid.class
+                        && params[5] == CraftingGridCache.class) {
+                        current = method;
+                    }
+                }
+                for (Field field : owner.getDeclaredFields()) {
+                    if (field.getName().endsWith(FACTOR_FIELD_SUFFIX) && field.getType() == long.class) {
+                        factor = field;
+                        break;
+                    }
+                }
+                Method push = current != null ? current : legacy;
+                if (push == null || factor == null || clear == null) continue;
+                push.setAccessible(true);
+                factor.setAccessible(true);
+                clear.setAccessible(true);
+                Object operation = current == null ? null : createOperation(current.getParameterTypes()[3]);
+                return new Binding(push, factor, clear, operation);
             }
-            final Class<?>[] params = method.getParameterTypes();
-            if (params.length != 5 || params[0] != ICraftingMedium.class
-                || params[1] != ICraftingPatternDetails.class
-                || params[2] != InventoryCrafting.class
-                || params[3] != IEnergyGrid.class
-                || params[4] != CraftingGridCache.class) {
-                continue;
-            }
-            try {
-                method.setAccessible(true);
-            } catch (Throwable ignored) {}
-            pushPatternBatch = method;
-            break;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            // 仅在真正尝试推送之前允许回退。
+            MyMod.LOG.warn("[AE2QoL] Could not resolve TenkeiTech native batch binding", e);
         }
-        if (pushPatternBatch == null) {
-            return;
-        }
-        for (Field field : type.getDeclaredFields()) {
-            if (!field.getName()
-                .endsWith(FACTOR_FIELD_SUFFIX) || field.getType() != long.class) {
-                continue;
-            }
-            try {
-                field.setAccessible(true);
-            } catch (Throwable ignored) {}
-            batchFactor = field;
-            break;
-        }
+        return null;
+    }
+
+    private static Object createOperation(Class<?> operationType) throws ReflectiveOperationException {
+        operationType.getMethod("call", Object[].class);
+        return Proxy.newProxyInstance(operationType.getClassLoader(), new Class<?>[] { operationType },
+            (proxy, method, args) -> {
+                if ("call".equals(method.getName()) && args != null && args.length == 1
+                    && args[0] instanceof Object[] callArgs && callArgs.length == 3
+                    && callArgs[0] instanceof ICraftingMedium medium
+                    && callArgs[1] instanceof ICraftingPatternDetails details
+                    && callArgs[2] instanceof InventoryCrafting table) {
+                    return medium.pushPattern(details, table);
+                }
+                if ("toString".equals(method.getName())) return "AE2QoL native push operation";
+                if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                if ("equals".equals(method.getName())) return args != null && args.length == 1 && proxy == args[0];
+                throw new IllegalArgumentException("Unexpected TenkeiTech original-operation arguments");
+            });
     }
 }

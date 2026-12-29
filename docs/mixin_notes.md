@@ -266,3 +266,6 @@
 - javap 验证 checkEnergyHatchTier() 的 MTEHatchEnergy.mTier、MTEHatch.mTier 读取仍为 byte，偏移 36/83；Redirect 无需改变逻辑。
 - 本地旧构建 fix30 与游戏里同名 fix30 的 ZIP 内容仅该 class 不同；后者已经是新类名，本轮把热补丁同步源码。
 - 实测：验证 mixin 日志、普通供电仓行为、自适应仓跨档位后处理电压；暂未部署 fix31。
+
+## 2026-12-29 fix34：智能倍增 Mixin
+MixinCraftingCPUCluster 的 executeCrafting 注入点未改变，仅修正自定义执行路径的批量限制、接收量、退款和 taskValueAdd 出错处理；实际 AE2 1104 TaskProgress.value、workableTasks/tasks/finalOutput 与 diagnostics 方法经 javap 核对。TenkeiTech 1.1.7 pushPatternBatch 改为 WrapOperation 六参数；桥兼容新旧方法但不声称模拟直接 push 完整保留全部其他 Mod wrapper。PH 0.3.0p1 仍返回 int[]{轮数}，原生 staging 机制已变化；真实联合验证未进行。详见 docs/SMART_BATCH_FIX34.md。

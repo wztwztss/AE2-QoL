@@ -1,4 +1,4 @@
-param([string]$JavaHome = 'E:\java17', [string]$Version = '4.5.0-fix33')
+param([string]$JavaHome = 'E:\java17', [string]$Version = '4.5.0-fix34')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $build = Join-Path $root 'build/audit-local'

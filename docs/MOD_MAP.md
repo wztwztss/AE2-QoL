@@ -249,3 +249,5 @@
 **fix31:** MTEBufferedDualInputMirror 构造器按 ItemStack.areItemStacksEqual 移除 PH 创造页重复条目；OTH Mixin 目标已对齐 2.2.1.5。详见 GTNH_2.9.0_COMPAT_FIX31.md。
 
 **fix32 无限存储**：storage/InfinityCellStorage.java（归档与原子保存）、InfinityCellRecord.java（完整解析与 CellCount 深快照）、InfinityCellLegacySavedData.java / InfinityCellDataAccess.java（迁移失败保护与磁盘校验）。详见 docs/INFINITY_STORAGE_FIX32.md、tools/infinity-cell-audit/。
+
+**fix34 智能倍增**：util/SmartBatchMath.java（批量上下限、精确记账及 PH 退款校验）；compat/TenkeiTechNativeBatchBridge.java（1.1.7 五/六参数原生回退）；mixin/ae/MixinCraftingCPUCluster.java（任务、能量、接收及产物数量路径）。详见 docs/SMART_BATCH_FIX34.md。

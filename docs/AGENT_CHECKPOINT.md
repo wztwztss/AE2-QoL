@@ -1,3 +1,6 @@
+## 2026-12-29 fix34：批量安全与兼容
+已核实 TenkeiTech 1.1.7 六参数签名，适配新旧桥；修复倍增乘法、硬上限、实际接收/退款/任务记账边界；最终 36+50=86 项独立回归通过，构建成功，主分支/实机未动。下一轮可审无线网络、样板生成及网络包鉴权。真实游戏中的 PH chance、TenkeiTech 催化剂、跨 Mod wrapper 与异常后的中间状态待独立存档验证。详见 docs/SMART_BATCH_FIX34.md。
+
 ## 2026-12-29 fix33：无限存储并发修复
 三个 handler 改为原子 extract 返回值；ItemStackKey 缓存修正发布顺序；50 项合成测试通过，未部署。下一项审查智能倍增，包括 TenkeiTech 1.1.7 的 WrapOperation 六参数桥接、PH 预提取与记账溢出。
 

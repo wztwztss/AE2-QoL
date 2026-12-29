@@ -34,6 +34,7 @@ import com.wztwzt.ae2_qof.compat.TenkeiTechNativeBatchBridge;
 import com.wztwzt.ae2_qof.network.CraftingCompletePacket;
 import com.wztwzt.ae2_qof.network.ModNetwork;
 import com.wztwzt.ae2_qof.network.SmartDoublingTogglePacket;
+import com.wztwzt.ae2_qof.util.SmartBatchMath;
 
 import appeng.api.config.Actionable;
 import appeng.api.config.PowerMultiplier;
@@ -367,9 +368,10 @@ public abstract class MixinCraftingCPUCluster {
     private long ae2qol$taskValue(Object task) {
         ae2qol$initReflection();
         try {
-            return TASK_PROGRESS_VALUE != null ? TASK_PROGRESS_VALUE.getLong(task) : 1L;
-        } catch (Throwable t) {
-            return 1L;
+            if (TASK_PROGRESS_VALUE == null) throw new IllegalStateException("Missing task value field");
+            return TASK_PROGRESS_VALUE.getLong(task);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot read crafting task", e);
         }
     }
 
@@ -377,11 +379,11 @@ public abstract class MixinCraftingCPUCluster {
     private void ae2qol$taskValueAdd(Object task, long delta) {
         ae2qol$initReflection();
         try {
-            if (TASK_PROGRESS_VALUE != null) {
-                TASK_PROGRESS_VALUE.setLong(task, TASK_PROGRESS_VALUE.getLong(task) + delta);
-            }
-        } catch (Throwable t) {
-            // 忽略
+            if (TASK_PROGRESS_VALUE == null) throw new IllegalStateException("Missing task value field");
+            TASK_PROGRESS_VALUE.setLong(task, SmartBatchMath.nextTaskValue(TASK_PROGRESS_VALUE.getLong(task), delta));
+        } catch (ReflectiveOperationException e) {
+            // 已经交付材料后不能吞掉记账异常或自动重放。入口捕获后暂停 CPU。
+            throw new IllegalStateException("Cannot update crafting task", e);
         }
     }
 
@@ -497,9 +499,11 @@ public abstract class MixinCraftingCPUCluster {
                 cap = Math.min(cap, Config.smartDoublingMaxRounds);
             }
             // 防 long 溢出：剩余轮数超过 int 范围时按 int 上限封顶。
-            cap = (int) Math.min(cap, Math.min(remaining, Integer.MAX_VALUE));
-            if (cap < 1) {
-                cap = 1;
+            cap = SmartBatchMath.limitRounds(cap, remaining, Config.smartDoublingPushCap);
+            for (IAEStack<?> output : details.getCondensedAEOutputs()) {
+                if (output != null) {
+                    cap = SmartBatchMath.limitForAmount(cap, output.getStackSize(), Long.MAX_VALUE);
+                }
             }
             return cap;
         }
@@ -554,7 +558,7 @@ public abstract class MixinCraftingCPUCluster {
     @Unique
     private boolean ae2qol$hasSmartDoublingTask(CraftingGridCache cc) {
         final Map<ICraftingPatternDetails, Object> workableTasks = ae2qol$getWorkableTasks();
-        if (workableTasks == null || workableTasks.isEmpty()) {
+        if (workableTasks == null || workableTasks.isEmpty() || ae2qol$getTasks() == null) {
             return false;
         }
         // 3.21.3 诊断：统计"支持倍增但服务端开关为 false"的介质，并且**只在玩家刚刚要求开启过**
@@ -756,9 +760,9 @@ public abstract class MixinCraftingCPUCluster {
                         }
                         // PH 仓走 pushPatternMulti：配方缓冲只需 1×，轮数由该仓自行决定。
                         useMulti = effectiveN > 1 && medium instanceof IMultiplePatternPushable;
-                        // 原料钳制：仅对 GT/其它（CPU 缓冲需一次取 N×）生效。
-                        // PH 仓走 pushPatternMulti 只需 CPU 1×，轮数由仓内缓冲空间决定，跳过此钳制。
-                        if (effectiveN > 1 && !useMulti) {
+                        // GT 路径需 int 范围内的 N× 缓冲；PH 走 long 范围的额外材料预留。
+                        // 两者先钳制乘法范围；PH 不做这里的库存 SIMULATE，后续按实际预留量缩减轮数。
+                        if (effectiveN > 1) {
                             // SIMULATE 探测，允许部分提取，不再要求严格全量匹配，避免 N 被静默降为 1。
                             for (final IAEStack<?> slotInput : expandedInputs) {
                                 if (slotInput == null) {
@@ -770,15 +774,15 @@ public abstract class MixinCraftingCPUCluster {
                                 }
                                 // 防 int 溢出：perRound × N 必须落在 int 范围内，否则 GT 缓冲
                                 // ItemStack 的 stackSize 会变为负数导致合成错乱。钳制后再构造探测栈。
-                                if ((long) perRound * effectiveN > Integer.MAX_VALUE) {
-                                    effectiveN = (int) (Integer.MAX_VALUE / perRound);
-                                }
+                                effectiveN = SmartBatchMath.limitForAmount(
+                                    effectiveN, perRound, useMulti ? Long.MAX_VALUE : Integer.MAX_VALUE);
                                 if (effectiveN <= 1) {
                                     break;
                                 }
+                                if (useMulti) continue;
                                 @SuppressWarnings("rawtypes")
                                 final IAEStack probe = slotInput.copy()
-                                    .setStackSize(perRound * effectiveN);
+                                    .setStackSize(SmartBatchMath.scaledAmount(perRound, effectiveN));
                                 @SuppressWarnings("rawtypes")
                                 final IAEStack avail = this.inventory.extractItems(probe, Actionable.SIMULATE);
                                 final long rounds = avail == null ? 1L : Math.max(1L, avail.getStackSize() / perRound);
@@ -799,6 +803,9 @@ public abstract class MixinCraftingCPUCluster {
                         // upgraded interface uses more power
                         if (medium instanceof DualityInterface) sum *= Math
                             .pow(4.0, ((DualityInterface) medium).getInstalledUpgrades(Upgrades.PATTERN_CAPACITY));
+                        if (!Double.isFinite(sum) || sum < 0) {
+                            throw new IllegalStateException("Invalid per-round crafting power");
+                        }
 
                         // 功率钳制：以 min(effectiveN, pushCap) 轮电费为查询上界做 SIMULATE。
                         // AE2 EnergyGridCache.simulateExtract 凑够即停，有限查询通常 O(1)；
@@ -827,7 +834,11 @@ public abstract class MixinCraftingCPUCluster {
                         }
 
                         // check if there is enough power
+                        useMulti = useMulti && effectiveN > 1;
                         double requiredPower = sum * effectiveN;
+                        if (!Double.isFinite(requiredPower) || requiredPower < 0) {
+                            throw new IllegalStateException("Invalid crafting power requirement");
+                        }
                         if (eg.extractAEPower(requiredPower, Actionable.SIMULATE, PowerMultiplier.CONFIG)
                             < requiredPower - 0.01) continue;
 
@@ -842,7 +853,7 @@ public abstract class MixinCraftingCPUCluster {
                                 found = false;
                                 final IAEStack<?> target = useMulti ? slotInput
                                     : (effectiveN > 1 ? slotInput.copy()
-                                        .setStackSize(slotInput.getStackSize() * effectiveN) : slotInput);
+                                        .setStackSize(SmartBatchMath.scaledAmount(slotInput.getStackSize(), effectiveN)) : slotInput);
                                 for (IAEStack ias : getExtractItems(target, details)) {
                                     IAEStack tempStack = ias.copy();
                                     if (craftable && !details.isValidItemForSlot(x, tempStack, this.getWorld()))
@@ -852,7 +863,7 @@ public abstract class MixinCraftingCPUCluster {
                                     if (aes != null) {
                                         found = true;
                                         craftingInventory.setInventorySlotContents(x, aes);
-                                        if (effectiveN > 1 && aes.getStackSize() != target.getStackSize()) {
+                                        if (!craftable && aes.getStackSize() != target.getStackSize()) {
                                             // 防御：N× 配方缓冲必须是全量，否则 GT/PH 收到不足量会出错。
                                             // 取消本介质，物品已归还，下一 tick 重试。
                                             found = false;
@@ -907,7 +918,7 @@ public abstract class MixinCraftingCPUCluster {
                             }
                             // 只探取需要的量（(effectiveN-1)×单轮用量），比官方 Long.MAX_VALUE
                             // 探针更保守：网络瞬时变化更小，归还逻辑等价。
-                            long wantExtra = (long) (effectiveN - 1) * perRound;
+                            long wantExtra = SmartBatchMath.scaledAmount(perRound, maxtry);
                             @SuppressWarnings("rawtypes")
                             final IAEStack probe = slotInput.copy()
                                 .setStackSize(wantExtra);
@@ -925,6 +936,7 @@ public abstract class MixinCraftingCPUCluster {
                             if (rounds < maxtry) {
                                 maxtry = (int) Math.min(rounds, (long) (Integer.MAX_VALUE - 1));
                             }
+                            if (maxtry < 1) break;
                         }
 
                         if (maxtry < 1) {
@@ -941,15 +953,15 @@ public abstract class MixinCraftingCPUCluster {
                             effectiveN = maxtry + 1;
                             final int[] result = ((IMultiplePatternPushable) medium)
                                 .pushPatternMulti(details, craftingInventory, effectiveN);
-                            final int accepted = result == null || result.length == 0 ? 0 : Math.max(0, result[0]);
+                            final int accepted = SmartBatchMath.acceptedRounds(result, effectiveN);
                             // 归还差额：预提取量 - 实际消耗（accepted-1 轮）。
-                            final long consumeRounds = Math.max(0, accepted - 1);
+                            // 在取出量确定后精确计算归还量；非法接收轮数会暂停 CPU。
                             for (int x = 0; x < slotCount; x++) {
                                 final IAEStack<?> got = extraStack[x];
                                 if (got == null) {
                                     continue;
                                 }
-                                final long back = got.getStackSize() - consumeRounds * extraPer[x];
+                                final long back = SmartBatchMath.refundAmount(got.getStackSize(), extraPer[x], accepted);
                                 if (back > 0) {
                                     this.inventory.injectItems(
                                         got.copy()
@@ -974,7 +986,7 @@ public abstract class MixinCraftingCPUCluster {
                                 // PH 仓的 isBusy() 可能同样不可靠，添加冷却防止每 tick 重复推送。
                                 knownBusyMediums.add(medium);
 
-                                executedTasks += accepted;
+                                executedTasks = SmartBatchMath.executedCount(executedTasks, accepted);
                                 ae2qol$taskValueAdd(craftingEntry.getValue(), -accepted);
                                 if (ae2qol$taskValue(craftingEntry.getValue()) <= 0) {
                                     // This craftingEntry is done.
@@ -1008,12 +1020,17 @@ public abstract class MixinCraftingCPUCluster {
                         && TenkeiTechIntegration.isAutoTemplateHatch(medium)
                         && medium instanceof ISmartDoublingMedium sdm
                         && !sdm.isSmartDoublingEnabled()) {
+                        final long nativeTaskBefore = ae2qol$taskValue(craftingEntry.getValue());
                         nativeBatchRounds = TenkeiTechNativeBatchBridge
                             .tryPushNativeBatch(this, medium, details, craftingInventory, eg, cc);
+                        if (nativeBatchRounds >= 0L) {
+                            SmartBatchMath.validateNativeProgress(
+                                nativeTaskBefore, ae2qol$taskValue(craftingEntry.getValue()), nativeBatchRounds);
+                        }
                     }
 
                     if (nativeBatchRounds > 0L) {
-                        final int nativeRounds = (int) Math.min(nativeBatchRounds, (long) Integer.MAX_VALUE);
+                        final long nativeRounds = nativeBatchRounds;
                         this.somethingChanged = true;
                         this.remainingOperations--;
                         pushedPattern = true;
@@ -1029,7 +1046,7 @@ public abstract class MixinCraftingCPUCluster {
 
                         knownBusyMediums.add(medium);
 
-                        executedTasks += nativeRounds;
+                        executedTasks = SmartBatchMath.executedCount(executedTasks, nativeRounds);
                         ae2qol$taskValueAdd(craftingEntry.getValue(), -1);
                         if (ae2qol$taskValue(craftingEntry.getValue()) <= 0) {
                             // This craftingEntry is done.
@@ -1071,7 +1088,7 @@ public abstract class MixinCraftingCPUCluster {
                                 // GT 的 isBusy() 始终返回 false，需手动冷却防止每 tick 重复推送。
                                 knownBusyMediums.add(medium);
 
-                                executedTasks += effectiveN;
+                                executedTasks = SmartBatchMath.executedCount(executedTasks, effectiveN);
                                 ae2qol$taskValueAdd(craftingEntry.getValue(), -effectiveN);
                                 if (ae2qol$taskValue(craftingEntry.getValue()) <= 0) {
                                     // This craftingEntry is done.
@@ -1161,7 +1178,7 @@ public abstract class MixinCraftingCPUCluster {
                                 didPatternCraft = true;
                                 this.markDirty();
 
-                                executedTasks += 1;
+                                executedTasks = SmartBatchMath.executedCount(executedTasks, 1);
                                 ae2qol$taskValueAdd(craftingEntry.getValue(), -1);
                                 if (ae2qol$taskValue(craftingEntry.getValue()) <= 0) {
                                     // This craftingEntry is done.
@@ -1226,7 +1243,7 @@ public abstract class MixinCraftingCPUCluster {
      * @param task    任务对象（TaskProgress）
      */
     @Unique
-    private void ae2qol$accountSmartPush(int rounds, ICraftingPatternDetails details, Object task) {
+    private void ae2qol$accountSmartPush(long rounds, ICraftingPatternDetails details, Object task) {
         if (rounds <= 0) {
             return;
         }
@@ -1234,18 +1251,17 @@ public abstract class MixinCraftingCPUCluster {
         final long outputObservedAtTick = diagnosticSessionId == null || !this.isCraftingDiagnosticsEnabled() ? 0L
             : ae2qol$getServerTick();
         for (final IAEStack<?> outputItemStack : details.getCondensedAEOutputs()) {
-            final long perOutput = outputItemStack.getStackSize();
-            // P1-019：乘法前做饱和检查，避免极端轮数把等待量记成负数，破坏等待与诊断。
-            final long scaled = perOutput <= 0 ? 0
-                : (perOutput > Long.MAX_VALUE / rounds ? Long.MAX_VALUE : perOutput * (long) rounds);
+            if (outputItemStack == null || outputItemStack.getStackSize() <= 0) continue;
+            // 轮数已在扣料前钳制；若未知介质违反契约，失败暂停，不截断实际等待产物。
+            final long scaled = SmartBatchMath.scaledAmount(outputItemStack.getStackSize(), rounds);
             final IAEStack<?> total = outputItemStack.copy()
                 .setStackSize(scaled);
             if (outputObservedAtTick > 0L) {
-                ae2qol$recordExpectedOutput(outputItemStack, outputObservedAtTick, diagnosticSessionId);
+                ae2qol$recordExpectedOutput(total, outputObservedAtTick, diagnosticSessionId);
             }
             this.postChange(total, this.machineSrc);
-            this.waitingFor.add(total);
-            this.postCraftingStatusChange(total);
+            this.waitingFor.add(total.copy());
+            this.postCraftingStatusChange(total.copy());
         }
     }
 }
