@@ -37,14 +37,11 @@ public class MergedTerminalRenamePacket implements IMessage {
     public void fromBytes(ByteBuf buf) {
         try {
             this.slotNumber = buf.readInt();
-            int len = buf.readShort();
-            if (len > 0 && len <= 256) {
-                byte[] bytes = new byte[len];
-                buf.readBytes(bytes);
-                this.newName = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-            } else {
-                this.newName = "";
-            }
+            int len = buf.readUnsignedShort();
+            if (len > 256 || buf.readableBytes() != len) throw new IllegalArgumentException("Invalid name length");
+            byte[] bytes = new byte[len];
+            buf.readBytes(bytes);
+            this.newName = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
         } catch (Throwable t) {
             this.slotNumber = -1;
             this.newName = "";
@@ -66,7 +63,9 @@ public class MergedTerminalRenamePacket implements IMessage {
             final EntityPlayerMP player = ctx.getServerHandler().playerEntity;
             if (player == null) return null;
 
+            final net.minecraft.inventory.Container expected = player.openContainer;
             ServerTerminalHelper.scheduleServerTask(() -> {
+                if (!ServerTerminalHelper.isCurrentContainer(player, expected)) return;
                 try {
                     Container container = player.openContainer;
                     if (container instanceof IMergedPatternTerminal merged) {
@@ -96,6 +95,7 @@ public class MergedTerminalRenamePacket implements IMessage {
                             display.setString("Name", message.newName);
                             stack.stackTagCompound.setTag("display", display);
                         }
+                        slot.onSlotChanged();
                     }
                 } catch (Throwable t) {
                     MyMod.LOG.error("Merged terminal rename failed", t);

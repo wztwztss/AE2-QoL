@@ -9,6 +9,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.inventory.IInventory;
+import net.minecraft.inventory.Container;
+import net.minecraft.entity.item.EntityItem;
+import net.minecraft.server.MinecraftServer;
+import com.wztwzt.ae2_qof.util.InventoryTransfer;
+import com.wztwzt.ae2_qof.util.ItemIdentity;
+import appeng.api.config.SecurityPermissions;
+import appeng.api.networking.security.ISecurityGrid;
 import net.minecraft.item.ItemStack;
 
 import com.google.common.collect.ImmutableCollection;
@@ -71,6 +78,27 @@ public final class ServerTerminalHelper {
     }
 
     private ServerTerminalHelper() {}
+
+    public static boolean isActivePlayer(EntityPlayerMP player) {
+        MinecraftServer server = MinecraftServer.getServer();
+        return player != null && player.worldObj != null && !player.worldObj.isRemote
+            && server != null && server.getConfigurationManager() != null
+            && server.getConfigurationManager().func_152612_a(player.getCommandSenderName()) == player;
+    }
+
+    /** Queued actions must still target the same valid container when they execute. */
+    public static boolean isCurrentContainer(EntityPlayerMP player, Container expected) {
+        return expected != null && isActivePlayer(player) && player.openContainer == expected
+            && expected.canInteractWith(player);
+    }
+
+    private static boolean hasPermission(WirelessTerminalGuiObject terminal, EntityPlayer player,
+        SecurityPermissions permission) {
+        IGrid grid = terminal.getGrid();
+        if (grid == null || !terminal.rangeCheck()) return false;
+        ISecurityGrid security = grid.getCache(ISecurityGrid.class);
+        return security == null || security.hasPermission(player, permission);
+    }
 
     public static EntityPlayer getPlayer(WirelessTerminalGuiObject terminal) {
         try {
@@ -167,7 +195,7 @@ public final class ServerTerminalHelper {
      */
     public static IAEItemStack extractItem(WirelessTerminalGuiObject terminal, IAEItemStack target, long count,
         Actionable mode) {
-        if (terminal == null || target == null) return null;
+        if (terminal == null || target == null || count <= 0) return null;
 
         IMEMonitor<IAEItemStack> itemInv = terminal.getItemInventory();
         if (itemInv == null) return null;
@@ -180,7 +208,8 @@ public final class ServerTerminalHelper {
 
         IActionHost host = (IActionHost) node.getMachine();
         EntityPlayer player = getPlayer(terminal);
-        if (player == null) return null;
+        if (!(player instanceof EntityPlayerMP mp) || !isActivePlayer(mp)
+            || !hasPermission(terminal, player, SecurityPermissions.EXTRACT)) return null;
 
         PlayerSource actionSrc = new PlayerSource(player, host);
         return Platform.poweredExtraction(terminal, itemInv, request, actionSrc, mode);
@@ -196,76 +225,73 @@ public final class ServerTerminalHelper {
      */
     public static boolean extractItemToInventory(WirelessTerminalGuiObject terminal, IAEItemStack target, long count) {
         EntityPlayer player = getPlayer(terminal);
-        if (player == null) return false;
+        if (!(player instanceof EntityPlayerMP mp) || !isActivePlayer(mp) || target == null || count <= 0) return false;
+        ItemStack type = target.getItemStack();
+        long capacity = InventoryTransfer.capacity(player.inventory.mainInventory, type,
+            player.inventory.getInventoryStackLimit());
+        long request = Math.min(count, capacity);
+        if (request <= 0) return false;
 
-        IAEItemStack simulated = extractItem(terminal, target, count, Actionable.SIMULATE);
-        if (simulated == null || simulated.getStackSize() <= 0) return false;
-
-        ItemStack mcStack = simulated.getItemStack();
-        if (mcStack == null || mcStack.getItem() == null) return false;
-
-        long canFit = canFitInInventory(player, mcStack);
-        if (canFit <= 0) return false;
-
-        long extractCount = Math.min(simulated.getStackSize(), canFit);
-        if (extractCount <= 0) return false;
-
+        // Limit before SIMULATE as AE2 uses long ceilDiv/addExact when calculating extraction power.
+        IAEItemStack simulated = extractItem(terminal, target, request, Actionable.SIMULATE);
+        if (simulated == null || simulated.getStackSize() <= 0
+            || !ItemIdentity.same(type, simulated.getItemStack())) return false;
+        long extractCount = Math.min(request, simulated.getStackSize());
         IAEItemStack extracted = extractItem(terminal, target, extractCount, Actionable.MODULATE);
         if (extracted == null || extracted.getStackSize() <= 0) return false;
 
-        ItemStack realStack = extracted.getItemStack();
-        if (realStack == null || realStack.getItem() == null) {
-            refund(terminal, extracted);
-            return false;
+        long actual = extracted.getStackSize();
+        ItemStack real = extracted.getItemStack();
+        long inserted = 0;
+        if (actual <= extractCount && ItemIdentity.same(type, real)) {
+            inserted = InventoryTransfer.insert(player.inventory.mainInventory, real, actual,
+                player.inventory.getInventoryStackLimit());
+            if (inserted > 0) player.inventory.markDirty();
         }
-
-        if (!player.inventory.addItemStackToInventory(realStack)) {
-            // 背包放不下（极端竞争）：归还网络，避免丢物
-            refund(terminal, extracted);
-            return false;
+        if (actual > inserted) {
+            IAEItemStack residual = extracted.copy();
+            residual.setStackSize(actual - inserted);
+            refund(terminal, residual, player);
         }
-        return true;
+        return inserted > 0;
     }
 
-    /**
-     * 计算玩家主背包还能容纳多少该物品（考虑可堆叠槽位与空格子）。
-     */
-    private static long canFitInInventory(EntityPlayer player, ItemStack stack) {
-        long remaining = stack.stackSize;
-        int maxStack = stack.getMaxStackSize();
-        if (maxStack <= 0) {
-            maxStack = 64;
-        }
-        for (int i = 0; i < player.inventory.mainInventory.length; i++) {
-            if (remaining <= 0) {
-                break;
-            }
-            ItemStack inv = player.inventory.mainInventory[i];
-            if (inv == null) {
-                remaining -= maxStack;
-            } else if (inv.isItemEqual(stack) && ItemStack.areItemStackTagsEqual(inv, stack)) {
-                remaining -= Math.min(remaining, inv.getMaxStackSize() - inv.stackSize);
-            }
-        }
-        long canFit = stack.stackSize - remaining;
-        return canFit > 0 ? canFit : 0;
-    }
-
-    /**
-     * 将已从网络扣减但未能放入背包的物品归还网络。
-     */
-    private static void refund(WirelessTerminalGuiObject terminal, IAEItemStack extracted) {
+    /** Refund only the confirmed residual; if the monitor explicitly refuses it, preserve it as owner-tagged drops. */
+    private static void refund(WirelessTerminalGuiObject terminal, IAEItemStack residual, EntityPlayer player) {
+        long amount = residual.getStackSize();
+        IAEItemStack remaining = residual;
         try {
             IMEMonitor<IAEItemStack> itemInv = terminal.getItemInventory();
             IGridNode node = terminal.getActionableNode();
-            if (itemInv == null || node == null || extracted == null) return;
-            IActionHost host = (IActionHost) node.getMachine();
-            EntityPlayer player = getPlayer(terminal);
-            if (player == null) return;
-            itemInv.injectItems(extracted, Actionable.MODULATE, new PlayerSource(player, host));
-        } catch (Throwable ignored) {}
+            if (itemInv != null && node != null && node.getMachine() instanceof IActionHost host) {
+                remaining = itemInv.injectItems(residual.copy(), Actionable.MODULATE, new PlayerSource(player, host));
+            }
+        } catch (Throwable uncertain) {
+            MyMod.LOG.error("[AE2QoL] Item refund outcome unknown; refusing duplicate fallback (amount={})", amount, uncertain);
+            return;
+        }
+        if (remaining == null || remaining.getStackSize() <= 0) return;
+        long left = remaining.getStackSize();
+        ItemStack type = remaining.getItemStack();
+        if (left > amount || !ItemIdentity.same(residual.getItemStack(), type)) {
+            MyMod.LOG.error("[AE2QoL] Invalid wireless refund remainder; no automatic replay");
+            return;
+        }
+        // Normal extraction is bounded to the inventory capacity. A misbehaving third-party monitor must not cause an entity flood.
+        long dropBudget = Math.min(left, 36L * 64);
+        while (dropBudget > 0 && left > 0) {
+            int chunk = (int) Math.min(Math.min(dropBudget, left), Math.max(1, type.getMaxStackSize()));
+            ItemStack stack = type.copy();
+            stack.stackSize = chunk;
+            EntityItem entity = new EntityItem(player.worldObj, player.posX, player.posY + 0.5D, player.posZ, stack);
+            entity.func_145797_a(player.getCommandSenderName());
+            entity.delayBeforeCanPickup = 10;
+            if (!player.worldObj.spawnEntityInWorld(entity)) break;
+            left -= chunk;
+            dropBudget -= chunk;
+        }
+        if (left > 0) MyMod.LOG.error("[AE2QoL] Unable to preserve {} refunded items; check network/target", left);
     }
-
     /**
      * 将任务归队到服务端 tick 线程执行（基于 GTNHLib ServerThreadUtil）。
      * 服务端未就绪/已停止时静默丢弃，避免 Netty IO 线程抛异常踢人。
@@ -347,7 +373,7 @@ public final class ServerTerminalHelper {
      */
     public static boolean openCraftAmountIfCraftable(EntityPlayerMP player, WirelessTerminalGuiObject terminal,
         IAEItemStack target) {
-        if (player == null || terminal == null || target == null) {
+        if (player == null || terminal == null || target == null || !isActivePlayer(player) || !hasPermission(terminal, player, SecurityPermissions.CRAFT)) {
             warnOnce("pick-block:null-args", "openCraftAmountIfCraftable 收到空参数");
             return false;
         }

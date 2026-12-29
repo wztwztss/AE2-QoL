@@ -1,3 +1,7 @@
+## fix38 终端物流
+
+InventoryTransfer 负责真实背包容量/数量，ServerTerminalHelper 限量提取、只返实际剩余且检查 AE 权限。PatternSlotTransfer 逐槽读回转移单件，明确拒绝回滚、未知结果不重放；Upload/Recall/Matrix 共同使用。ProviderLocator 显式位置失败不再误回落旧 ID。终端排队操作按当前容器/在线状态校验，非法数据包拒绝；测试 tools/terminal-audit/run.ps1，范围见 docs/TERMINAL_FIX38.md。
+
 ## fix37 自适应能源网 / 机器索引
 
 AdaptiveNetwork 区分显式配置与恢复状态，AdaptiveNetworkManager 首次可用世界加载历史统计，GridEnergyStats 重置瞬时缓存。WirelessEnergyTransfer.deposit 以实际原始 EU 扣量为准服务于 AdaptiveNetDynamoHatch 与 AdaptiveNetLaserTargetHatch。MachIndexChunkAssembler 按玩家组装受限分片，MachIndexSyncPacket 在服务器线程二次鉴权写 BetterQuesting；MachineIndexCache 原子写缓存。回归和未覆盖范围见 docs/ADAPTIVE_MACHINDEX_FIX37.md。

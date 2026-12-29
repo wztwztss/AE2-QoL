@@ -84,7 +84,10 @@ public class WirelessDistributorActionPacket implements IMessage {
         public IMessage onMessage(WirelessDistributorActionPacket msg, MessageContext ctx) {
             EntityPlayerMP player = ctx.getServerHandler().playerEntity;
             if (player == null) return null;
-            ServerTerminalHelper.scheduleServerTask(() -> handleServer(player, msg));
+            final net.minecraft.inventory.Container expected = player.openContainer;
+            ServerTerminalHelper.scheduleServerTask(() -> {
+                if (ServerTerminalHelper.isCurrentContainer(player, expected)) handleServer(player, msg);
+            });
             return null;
         }
 

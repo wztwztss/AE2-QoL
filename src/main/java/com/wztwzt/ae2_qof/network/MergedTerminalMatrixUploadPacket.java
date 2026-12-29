@@ -29,7 +29,9 @@ public class MergedTerminalMatrixUploadPacket implements IMessage {
     private static final String DIRE_DETAILS_CLASS = "com.science.gtnl.utils.DireCraftingPatternDetails";
 
     @Override
-    public void fromBytes(ByteBuf buf) {}
+    public void fromBytes(ByteBuf buf) { valid = !buf.isReadable(); }
+
+    private boolean valid = true;
 
     @Override
     public void toBytes(ByteBuf buf) {}
@@ -39,8 +41,11 @@ public class MergedTerminalMatrixUploadPacket implements IMessage {
         @Override
         public IMessage onMessage(MergedTerminalMatrixUploadPacket message, MessageContext ctx) {
             final EntityPlayerMP player = ctx.getServerHandler().playerEntity;
-            if (player == null) return null;
-            com.wztwzt.ae2_qof.network.ServerTerminalHelper.scheduleServerTask(() -> work(player));
+            if (player == null || !message.valid) return null;
+            final net.minecraft.inventory.Container expected = player.openContainer;
+            ServerTerminalHelper.scheduleServerTask(() -> {
+                if (ServerTerminalHelper.isCurrentContainer(player, expected)) work(player);
+            });
             return null;
         }
     }
@@ -48,6 +53,12 @@ public class MergedTerminalMatrixUploadPacket implements IMessage {
     private static void work(EntityPlayer player) {
         try {
             if (!(player.openContainer instanceof ContainerMergedTerminal cmt)) return;
+            IGrid grid = cmt.getGrid();
+            if (grid == null) return;
+            appeng.api.networking.security.ISecurityGrid security =
+                grid.getCache(appeng.api.networking.security.ISecurityGrid.class);
+            if (security != null && !security.hasPermission(player, appeng.api.config.SecurityPermissions.INJECT)) return;
+            net.minecraft.inventory.Slot source = cmt.getMergedEncodedSlot();
 
             // OUT 槽空则先编码（与原生行为一致）
             ItemStack patternStack = cmt.getMergedEncodedSlot()
@@ -69,9 +80,6 @@ public class MergedTerminalMatrixUploadPacket implements IMessage {
             if (direClass.isInstance(details)) return;
 
             Class<?> matrixClass = Class.forName(MATRIX_CLASS);
-            IGrid grid = cmt.getGrid();
-            if (grid == null) return;
-
             @SuppressWarnings({ "unchecked", "rawtypes" })
             appeng.api.networking.IMachineSet nodes = grid.getMachines((Class) matrixClass);
             if (nodes == null || nodes.isEmpty()) return;
@@ -86,19 +94,27 @@ public class MergedTerminalMatrixUploadPacket implements IMessage {
                     .invoke(matrix);
                 if (outputs.contains(out)) {
                     player.addChatMessage(new ChatComponentTranslation("text.AssemblerMatrix.tooltip.0"));
-                    com.google.common.base.Optional<ItemStack> blank = AEApi.instance()
-                        .definitions()
-                        .materials()
-                        .blankPattern()
-                        .maybeStack(patternStack.stackSize);
-                    if (blank.isPresent() && blank.get() != null) {
-                        ItemStack blankStack = blank.get();
-                        if (!player.inventory.addItemStackToInventory(blankStack)) {
-                            player.entityDropItem(blankStack, 0.0F);
-                        }
+                    com.google.common.base.Optional<ItemStack> blank = AEApi.instance().definitions().materials()
+                        .blankPattern().maybeStack(1);
+                    if (blank.isPresent() && blank.get() != null
+                        && com.wztwzt.ae2_qof.util.InventoryTransfer.capacity(player.inventory.mainInventory,
+                            blank.get(), player.inventory.getInventoryStackLimit()) > 0) {
+                        com.wztwzt.ae2_qof.util.PatternSlotTransfer.Endpoint receiver =
+                            new com.wztwzt.ae2_qof.util.PatternSlotTransfer.Endpoint() {
+                                private ItemStack observed;
+                                @Override public ItemStack get() { return observed; }
+                                @Override public void set(ItemStack item) {
+                                    if (item != null && com.wztwzt.ae2_qof.util.InventoryTransfer.insert(
+                                        player.inventory.mainInventory, item, 1, player.inventory.getInventoryStackLimit()) == 1) {
+                                        observed = item.copy();
+                                        player.inventory.markDirty();
+                                    }
+                                }
+                            };
+                        com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveOne(
+                            com.wztwzt.ae2_qof.util.PatternSlotTransfer.slot(source), receiver, one -> blank.get().copy());
                     }
-                    cmt.getMergedEncodedSlot()
-                        .putStack(null);
+                    // If no blank item or no room, leave the original encoded pattern intact.
                     return;
                 }
             }
@@ -111,21 +127,20 @@ public class MergedTerminalMatrixUploadPacket implements IMessage {
             // 走到这里说明 GTNL 主类已解析成功，此阶段失败属于 GTNL 内部结构变化，必须留痕。
             try {
                 java.lang.reflect.Method getPatterns = matrixClass.getMethod("getPatterns");
-                java.lang.reflect.Method insert = null;
                 for (IGridNode node : nodes) {
                     Object matrix = matrixClass.cast(node.getMachine());
                     Object inventory = getPatterns.invoke(matrix);
-                    if (inventory == null) continue;
-                    if (insert == null) {
-                        // getPatterns 编译期返回类型是 IInventory 接口，insertPattern 只在运行时子类上
-                        insert = inventory.getClass()
-                            .getMethod("insertPattern", ItemStack.class);
-                    }
-                    if ((Boolean) insert.invoke(inventory, patternStack)) {
-                        cmt.getMergedEncodedSlot()
-                            .putStack(null);
-                        break;
-                    }
+                    if (!(inventory instanceof net.minecraft.inventory.IInventory patterns)) continue;
+                    Object index = inventory.getClass().getMethod("getFirstEmptySlot").invoke(inventory);
+                    if (!(index instanceof Integer i) || i < 0 || i >= patterns.getSizeInventory()) continue;
+                    ItemStack unit = patternStack.copy();
+                    unit.stackSize = 1;
+                    if (!patterns.isItemValidForSlot(i, unit)) continue;
+                    com.wztwzt.ae2_qof.util.PatternSlotTransfer.Result moved =
+                        com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveOne(
+                            com.wztwzt.ae2_qof.util.PatternSlotTransfer.slot(source),
+                            com.wztwzt.ae2_qof.util.PatternSlotTransfer.inventory(patterns, i));
+                    if (moved != com.wztwzt.ae2_qof.util.PatternSlotTransfer.Result.UNCHANGED) break;
                 }
             } catch (Throwable t) {
                 com.wztwzt.ae2_qof.MyMod.LOG.warn("[AE2QoL] 装配矩阵样板上传失败（GTNL 内部结构变化?）：上传中断，样板保留在终端 OUT 槽", t);

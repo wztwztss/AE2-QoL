@@ -1,3 +1,7 @@
+## 2026-12-29 fix38 终端物品及数据包
+
+独立分支 dot/gtnh-2.9.0-compat-20261229，基线 92d30e1；新增 InventoryTransfer、PatternSlotTransfer，修复取物余量、真实样板转移、供应者冲突及损坏包/失效容器。38 项新增和 190 项既有回归通过，总 228；未部署；继续按用户要求同步同一 GitHub 分支，master 未改动。详见 docs/TERMINAL_FIX38.md。
+
 ## 2026-12-29 fix37 能量网络和机器索引
 
 独立分支 dot/gtnh-2.9.0-compat-20261229，基线 2a32e7d。能源 17、机器索引 26 项新增断言，旧回归 147 项均通过，累计 190。正式版本和存档不变。用户授权同步此修复分支至原 GitHub 仓库，不合并 master、不部署。详见 docs/ADAPTIVE_MACHINDEX_FIX37.md；下一步优先实机验证、镜像供电计费设计及多方块宿主索引。

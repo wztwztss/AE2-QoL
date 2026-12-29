@@ -51,6 +51,7 @@ public class RequestCraftingPacket implements IMessage {
 
             // 归队到服务端 tick 线程执行，避免 Netty IO 线程并发访问 grid/container
             ServerTerminalHelper.scheduleServerTask(() -> {
+                if (!ServerTerminalHelper.isActivePlayer(player)) return;
                 try {
                     handleMessage(player, message);
                 } catch (Throwable e) {

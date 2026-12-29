@@ -16,9 +16,7 @@ import com.wztwzt.ae2_qof.util.ContainerTerminalResolver;
 import appeng.api.AEApi;
 import appeng.api.config.SecurityPermissions;
 import appeng.api.networking.IGrid;
-import appeng.api.networking.IGridHost;
 import appeng.api.networking.IGridNode;
-import appeng.api.networking.IMachineSet;
 import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.ISecurityGrid;
@@ -32,6 +30,7 @@ import io.netty.buffer.ByteBuf;
 public class RecallPatternPacket implements IMessage {
 
     private long providerId;
+    private boolean valid = true;
 
     public RecallPatternPacket() {}
 
@@ -43,7 +42,9 @@ public class RecallPatternPacket implements IMessage {
     public void fromBytes(ByteBuf buf) {
         try {
             this.providerId = buf.readLong();
+            valid = !buf.isReadable();
         } catch (Throwable t) {
+            valid = false;
             this.providerId = 0;
         }
     }
@@ -58,12 +59,15 @@ public class RecallPatternPacket implements IMessage {
         @Override
         public IMessage onMessage(RecallPatternPacket message, MessageContext ctx) {
             final EntityPlayerMP player = ctx.getServerHandler().playerEntity;
-            if (player == null) {
+            if (player == null || !message.valid) {
                 return null;
             }
 
             // 归队到服务端 tick 线程执行，避免 Netty IO 线程并发访问 grid/container
-            ServerTerminalHelper.scheduleServerTask(() -> handleMessage(player, message));
+            final Container expected = player.openContainer;
+            ServerTerminalHelper.scheduleServerTask(() -> {
+                if (ServerTerminalHelper.isCurrentContainer(player, expected)) handleMessage(player, message);
+            });
             return null;
         }
 
@@ -113,7 +117,7 @@ public class RecallPatternPacket implements IMessage {
                     return;
                 }
 
-                ICraftingProvider machine = findProvider(grid, message.providerId);
+                ICraftingProvider machine = com.wztwzt.ae2_qof.util.ProviderLocator.find(grid, null, message.providerId);
                 if (machine == null) {
                     MyMod.LOG.info("[Recall] provider id={} not found in grid", message.providerId);
                     return;
@@ -128,25 +132,22 @@ public class RecallPatternPacket implements IMessage {
                 int scanLimit = resolvePatternLimit(machine, provider);
 
                 // 从后往前搜索，找到最后一个编码样板
-                ItemStack recalled = null;
+                boolean moved = false;
                 for (int i = scanLimit - 1; i >= 0; i--) {
                     ItemStack slot = provider.getStackInSlot(i);
-                    if (slot != null && slot.stackSize > 0 && isEncodedPattern(slot)) {
-                        recalled = slot.copy();
-                        provider.setInventorySlotContents(i, null);
-                        provider.markDirty();
-                        break;
-                    }
+                    if (slot == null || slot.stackSize <= 0 || !isEncodedPattern(slot)) continue;
+                    com.wztwzt.ae2_qof.util.PatternSlotTransfer.Result result =
+                        com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveOne(
+                            com.wztwzt.ae2_qof.util.PatternSlotTransfer.inventory(provider, i),
+                            com.wztwzt.ae2_qof.util.PatternSlotTransfer.slot(outputSlot), one -> {
+                                if (one.getTagCompound() != null) one.getTagCompound().removeTag("apu:recipeMap");
+                                return one;
+                            });
+                    if (result == com.wztwzt.ae2_qof.util.PatternSlotTransfer.Result.UNCERTAIN) return;
+                    moved = result == com.wztwzt.ae2_qof.util.PatternSlotTransfer.Result.MOVED;
+                    break;
                 }
-
-                if (recalled != null) {
-                    // 清除 apu:recipeMap，避免重新编码后继承旧配方池
-                    if (recalled.getTagCompound() != null) {
-                        recalled.getTagCompound()
-                            .removeTag("apu:recipeMap");
-                    }
-                    outputSlot.putStack(recalled);
-                    // 外部取走样板不会触发接口终端增量推送，调度打开中的合并终端容器全量刷新
+                if (moved) {
                     if (container instanceof com.wztwzt.ae2_qof.merged.ContainerMergedTerminal cmt) {
                         cmt.scheduleFullUpdate();
                     }
@@ -157,31 +158,6 @@ public class RecallPatternPacket implements IMessage {
             } catch (Throwable t) {
                 MyMod.LOG.error("Recall pattern failed", t);
             }
-        }
-
-        private ICraftingProvider findProvider(IGrid grid, long providerId) {
-            for (Class<? extends IGridHost> hostClass : grid.getMachinesClasses()) {
-                if (!ICraftingProvider.class.isAssignableFrom(hostClass)) {
-                    continue;
-                }
-                IMachineSet machines = grid.getMachines(hostClass);
-                if (machines == null) {
-                    continue;
-                }
-                for (IGridNode machineNode : machines) {
-                    if (machineNode == null) {
-                        continue;
-                    }
-                    Object machine = machineNode.getMachine();
-                    if (!(machine instanceof ICraftingProvider)) {
-                        continue;
-                    }
-                    if (System.identityHashCode(machine) == providerId) {
-                        return (ICraftingProvider) machine;
-                    }
-                }
-            }
-            return null;
         }
 
         private IInventory resolvePatternInventory(ICraftingProvider provider) {
@@ -195,7 +171,7 @@ public class RecallPatternPacket implements IMessage {
 
         private int resolvePatternLimit(ICraftingProvider provider, IInventory patterns) {
             if (provider instanceof IInterfaceViewable viewable) {
-                return Math.min(viewable.rows() * viewable.rowSize(), patterns.getSizeInventory());
+                return com.wztwzt.ae2_qof.util.ProviderLocator.patternSlotLimitOf(provider);
             }
             return patterns.getSizeInventory();
         }

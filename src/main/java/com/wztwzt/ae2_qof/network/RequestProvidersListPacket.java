@@ -133,7 +133,10 @@ public class RequestProvidersListPacket implements IMessage {
             }
 
             // 归队到服务端 tick 线程执行，避免 Netty IO 线程并发访问 grid/container
-            ServerTerminalHelper.scheduleServerTask(() -> handleMessage(player, message));
+            final Container expected = player.openContainer;
+            ServerTerminalHelper.scheduleServerTask(() -> {
+                if (ServerTerminalHelper.isCurrentContainer(player, expected)) handleMessage(player, message);
+            });
             return null;
         }
 

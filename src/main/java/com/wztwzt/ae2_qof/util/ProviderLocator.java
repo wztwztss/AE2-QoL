@@ -118,7 +118,8 @@ public final class ProviderLocator {
         if (grid == null) {
             return null;
         }
-        ICraftingProvider byId = null;
+        java.util.Set<ICraftingProvider> byId = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        java.util.Set<ICraftingProvider> byKey = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         boolean keyUsable = locationKey != null && !locationKey.isEmpty();
         for (Class<? extends IGridHost> hostClass : grid.getMachinesClasses()) {
             if (!ICraftingProvider.class.isAssignableFrom(hostClass)) {
@@ -143,16 +144,20 @@ public final class ProviderLocator {
                 }
                 if (keyUsable) {
                     String key = locationKey(machineNode, machine);
-                    if (locationKey.equals(key)) {
-                        return provider;
-                    }
+                    if (locationKey.equals(key)) byKey.add(provider);
                 }
-                if (byId == null && identityId != 0L && System.identityHashCode(machine) == identityId) {
-                    byId = provider;
+                if (identityId != 0L && System.identityHashCode(machine) == identityId) {
+                    byId.add(provider);
                 }
             }
         }
-        return byId;
+        // An explicitly given location must never silently select an unrelated machine by stale identity.
+        if (keyUsable) {
+            if (byKey.size() == 1) return byKey.iterator().next();
+            byKey.retainAll(byId);
+            return byKey.size() == 1 ? byKey.iterator().next() : null;
+        }
+        return byId.size() == 1 ? byId.iterator().next() : null;
     }
 
     /** 判断供应器是否实现了专属样板槽（可安全读写样板）。 */
@@ -171,10 +176,12 @@ public final class ProviderLocator {
     public static int patternSlotLimitOf(ICraftingProvider provider) {
         try {
             if (provider instanceof appeng.api.util.IInterfaceViewable viewable) {
-                int availableSlots = viewable.rows() * viewable.rowSize();
+                int rows = viewable.rows(), columns = viewable.rowSize();
+                if (rows <= 0 || columns <= 0) return 0;
+                long availableSlots = (long) rows * columns;
                 IInventory inv = viewable.getPatterns();
                 if (inv != null) {
-                    return Math.min(availableSlots, inv.getSizeInventory());
+                    return (int) Math.min(availableSlots, Math.max(0, inv.getSizeInventory()));
                 }
             }
         } catch (Throwable ignored) {}

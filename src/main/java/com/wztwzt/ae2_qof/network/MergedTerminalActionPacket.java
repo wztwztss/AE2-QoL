@@ -109,23 +109,20 @@ public class MergedTerminalActionPacket implements IMessage {
     public void fromBytes(ByteBuf buf) {
         try {
             int ordinal = buf.readByte();
-            this.action = ordinal >= 0 && ordinal < Action.values().length ? Action.values()[ordinal] : Action.CLEAR;
+            if (ordinal < 0 || ordinal >= Action.values().length) throw new IllegalArgumentException("Invalid action");
+            this.action = Action.values()[ordinal];
             this.crafting = buf.readBoolean();
             this.substitute = buf.readBoolean();
             this.beSubstitute = buf.readBoolean();
             this.value = buf.readInt();
             int inLen = buf.readInt();
-            if (inLen < 0 || inLen > 64) {
-                inLen = 0;
-            }
+            if (inLen < 0 || inLen > 64) throw new IllegalArgumentException("Invalid input count");
             this.inputs = new ItemStack[inLen];
             for (int i = 0; i < inLen; i++) {
                 this.inputs[i] = ByteBufUtils.readItemStack(buf);
             }
             int outLen = buf.readInt();
-            if (outLen < 0 || outLen > 64) {
-                outLen = 0;
-            }
+            if (outLen < 0 || outLen > 64) throw new IllegalArgumentException("Invalid output count");
             this.outputs = new ItemStack[outLen];
             for (int i = 0; i < outLen; i++) {
                 this.outputs[i] = ByteBufUtils.readItemStack(buf);
@@ -135,9 +132,7 @@ public class MergedTerminalActionPacket implements IMessage {
                 boolean hasCells = buf.readBoolean();
                 if (hasCells) {
                     int cellLen = buf.readInt();
-                    if (cellLen < 0 || cellLen > 64) {
-                        cellLen = 0;
-                    }
+                    if (cellLen < 0 || cellLen > 64) throw new IllegalArgumentException("Invalid cell count");
                     this.cells = new int[cellLen];
                     for (int i = 0; i < cellLen; i++) {
                         this.cells[i] = buf.readInt();
@@ -148,18 +143,18 @@ public class MergedTerminalActionPacket implements IMessage {
             if (buf.isReadable()) {
                 boolean hasMap = buf.readBoolean();
                 if (hasMap) {
-                    int mapLen = buf.readShort();
-                    if (mapLen > 0 && mapLen <= 2048) {
-                        byte[] mapBytes = new byte[mapLen];
-                        buf.readBytes(mapBytes);
-                        this.recipeMap = new String(mapBytes, java.nio.charset.StandardCharsets.UTF_8);
-                    }
+                    int mapLen = buf.readUnsignedShort();
+                    if (mapLen > 2048 || buf.readableBytes() < mapLen) throw new IllegalArgumentException("Invalid map");
+                    byte[] mapBytes = new byte[mapLen];
+                    buf.readBytes(mapBytes);
+                    this.recipeMap = new String(mapBytes, java.nio.charset.StandardCharsets.UTF_8);
                 }
             }
             this.autoUpload = buf.isReadable() && buf.readBoolean();
+            if (buf.isReadable()) throw new IllegalArgumentException("Unexpected trailing bytes");
         } catch (Throwable t) {
             // 防御性解码：任何异常都不得导致玩家断连
-            this.action = Action.CLEAR;
+            this.action = null;
             this.inputs = new ItemStack[0];
             this.outputs = new ItemStack[0];
             this.cells = null;
@@ -204,12 +199,14 @@ public class MergedTerminalActionPacket implements IMessage {
         @Override
         public IMessage onMessage(MergedTerminalActionPacket message, MessageContext ctx) {
             final EntityPlayerMP player = ctx.getServerHandler().playerEntity;
-            if (player == null) {
+            if (player == null || message.action == null) {
                 return null;
             }
 
             // 归队到服务端 tick 线程执行，避免 Netty IO 线程并发访问 container/inventory
+            final Container expected = player.openContainer;
             ServerTerminalHelper.scheduleServerTask(() -> {
+                if (!ServerTerminalHelper.isCurrentContainer(player, expected)) return;
                 try {
                     handleMessage(player, message);
                 } catch (Throwable t) {

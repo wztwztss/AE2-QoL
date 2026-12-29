@@ -57,6 +57,7 @@ public class ExtractItemPacket implements IMessage {
 
             // 归队到服务端 tick 线程执行，避免 Netty IO 线程并发访问 grid/container
             ServerTerminalHelper.scheduleServerTask(() -> {
+                if (!ServerTerminalHelper.isActivePlayer(player)) return;
                 try {
                     handleMessage(player, message);
                 } catch (Throwable t) {
@@ -87,6 +88,10 @@ public class ExtractItemPacket implements IMessage {
                 return;
             }
 
+            if (terminal.getItemInventory() == null) {
+                sendResponse(player, CraftingResponsePacket.RESULT_NO_ITEMS, itemName(message.targetStack));
+                return;
+            }
             IAEItemStack stored = terminal.getItemInventory()
                 .getStorageList()
                 .findPrecise(target);

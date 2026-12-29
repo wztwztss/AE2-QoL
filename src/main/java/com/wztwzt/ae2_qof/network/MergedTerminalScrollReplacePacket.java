@@ -64,7 +64,9 @@ public class MergedTerminalScrollReplacePacket implements IMessage {
             final EntityPlayerMP player = ctx.getServerHandler().playerEntity;
             if (player == null) return null;
 
+            final net.minecraft.inventory.Container expected = player.openContainer;
             ServerTerminalHelper.scheduleServerTask(() -> {
+                if (!ServerTerminalHelper.isCurrentContainer(player, expected)) return;
                 try {
                     Container container = player.openContainer;
                     if (!(container instanceof ContainerMergedTerminal cmt)) return;

@@ -33,6 +33,7 @@ public class UploadPatternPacket implements IMessage {
     private long providerId;
     /** 目标供应器的稳定位置标识（fix41），形如 D0:-432,63,-2791；为空时退化为只按 ID 匹配。 */
     private String locationKey;
+    private boolean valid = true;
 
     public UploadPatternPacket() {}
 
@@ -51,7 +52,9 @@ public class UploadPatternPacket implements IMessage {
             this.providerId = buf.readLong();
             boolean hasKey = buf.readBoolean();
             this.locationKey = hasKey ? readString(buf) : null;
+            valid = !buf.isReadable() && (!hasKey || locationKey != null);
         } catch (Throwable t) {
+            valid = false;
             this.providerId = 0;
             this.locationKey = null;
         }
@@ -74,7 +77,8 @@ public class UploadPatternPacket implements IMessage {
     }
 
     private String readString(ByteBuf buf) {
-        int len = buf.readShort();
+        int len = buf.readUnsignedShort();
+        if (len <= 0 || len > 256 || buf.readableBytes() < len) throw new IllegalArgumentException("Invalid provider key");
         byte[] bytes = new byte[len];
         buf.readBytes(bytes);
         return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
@@ -85,12 +89,15 @@ public class UploadPatternPacket implements IMessage {
         @Override
         public IMessage onMessage(UploadPatternPacket message, MessageContext ctx) {
             final EntityPlayerMP player = ctx.getServerHandler().playerEntity;
-            if (player == null) {
+            if (player == null || !message.valid) {
                 return null;
             }
 
             // 归队到服务端 tick 线程执行，避免 Netty IO 线程并发访问 grid/container
-            ServerTerminalHelper.scheduleServerTask(() -> handleMessage(player, message));
+            final Container expected = player.openContainer;
+            ServerTerminalHelper.scheduleServerTask(() -> {
+                if (ServerTerminalHelper.isCurrentContainer(player, expected)) handleMessage(player, message);
+            });
             return null;
         }
 
@@ -154,7 +161,7 @@ public class UploadPatternPacket implements IMessage {
                     return;
                 }
 
-                boolean placedInProvider = insertPatternIntoProvider(target, encodedPattern.copy());
+                boolean placedInProvider = insertPatternIntoProvider(target, outputSlot, encodedPattern);
                 if (!placedInProvider) {
                     // fix41：写入失败不再静默，明确告诉玩家原因（槽满 / 该机不收这类样板）
                     MyMod.LOG.info(
@@ -168,7 +175,7 @@ public class UploadPatternPacket implements IMessage {
                         "[Upload] pattern inserted into provider {}",
                         target.getClass()
                             .getSimpleName());
-                    outputSlot.putStack(null);
+                    // Source decrement was verified by PatternSlotTransfer.
                     // 外部写入样板不会触发接口终端的增量推送，调度打开中的合并终端容器全量刷新，
                     // 否则列表要重开 GUI 才能看到新样板
                     if (container instanceof com.wztwzt.ae2_qof.merged.ContainerMergedTerminal cmt) {
@@ -248,7 +255,7 @@ public class UploadPatternPacket implements IMessage {
             if (patterns == null) {
                 return false;
             }
-            int limit = Math.min(viewable.rows() * viewable.rowSize(), patterns.getSizeInventory());
+            int limit = com.wztwzt.ae2_qof.util.ProviderLocator.patternSlotLimitOf(provider);
             for (int i = 0; i < limit; i++) {
                 ItemStack existing = patterns.getStackInSlot(i);
                 if (existing != null && com.wztwzt.ae2_qof.util.ItemIdentity.same(existing, pattern)) {
@@ -258,7 +265,7 @@ public class UploadPatternPacket implements IMessage {
             return false;
         }
 
-        private boolean insertPatternIntoProvider(ICraftingProvider provider, ItemStack pattern) {
+        private boolean insertPatternIntoProvider(ICraftingProvider provider, net.minecraft.inventory.Slot source, ItemStack pattern) {
             // 优先使用提供器自带的专属样板槽库存：
             // AE2 接口(IInterfaceHost)、GT 样板输入机(MTEHatchCraftingInputME)、ProgrammableHatches
             // 双口输入仓(PatternDualInputHatch) 都实现 appeng.api.util.IInterfaceViewable，
@@ -266,8 +273,8 @@ public class UploadPatternPacket implements IMessage {
             if (provider instanceof IInterfaceViewable viewable) {
                 IInventory patterns = viewable.getPatterns();
                 if (patterns != null) {
-                    int availableSlots = viewable.rows() * viewable.rowSize();
-                    if (insertIntoPatternInventory(patterns, pattern, availableSlots)) {
+                    int availableSlots = com.wztwzt.ae2_qof.util.ProviderLocator.patternSlotLimitOf(provider);
+                    if (insertIntoPatternInventory(source, patterns, pattern, availableSlots)) {
                         markProviderDirty(provider);
                         return true;
                     }
@@ -289,7 +296,7 @@ public class UploadPatternPacket implements IMessage {
             }
         }
 
-        private boolean insertIntoPatternInventory(IInventory patterns, ItemStack pattern, int maxSlots) {
+        private boolean insertIntoPatternInventory(net.minecraft.inventory.Slot source, IInventory patterns, ItemStack pattern, int maxSlots) {
             if (patterns == null) {
                 return false;
             }
@@ -298,12 +305,14 @@ public class UploadPatternPacket implements IMessage {
             for (int i = 0; i < limit; i++) {
                 ItemStack slot = patterns.getStackInSlot(i);
                 if (slot == null || slot.stackSize <= 0) {
-                    if (patterns.isItemValidForSlot(i, pattern)) {
-                        ItemStack copy = pattern.copy();
-                        copy.stackSize = 1;
-                        patterns.setInventorySlotContents(i, copy);
-                        patterns.markDirty();
-                        return true;
+                    ItemStack unit = pattern.copy();
+                    unit.stackSize = 1;
+                    if (patterns.isItemValidForSlot(i, unit)) {
+                        com.wztwzt.ae2_qof.util.PatternSlotTransfer.Result moved = com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveOne(
+                            com.wztwzt.ae2_qof.util.PatternSlotTransfer.slot(source),
+                            com.wztwzt.ae2_qof.util.PatternSlotTransfer.inventory(patterns, i));
+                        if (moved == com.wztwzt.ae2_qof.util.PatternSlotTransfer.Result.MOVED) return true;
+                        if (moved == com.wztwzt.ae2_qof.util.PatternSlotTransfer.Result.UNCERTAIN) return false;
                     }
                 }
             }

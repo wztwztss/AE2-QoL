@@ -56,7 +56,9 @@ public class MergedTerminalSetStackPacket implements IMessage {
             if (player == null) {
                 return null;
             }
+            final net.minecraft.inventory.Container expected = player.openContainer;
             ServerTerminalHelper.scheduleServerTask(() -> {
+                if (!ServerTerminalHelper.isCurrentContainer(player, expected)) return;
                 try {
                     Container container = player.openContainer;
                     if (container instanceof IMergedPatternTerminal merged) {

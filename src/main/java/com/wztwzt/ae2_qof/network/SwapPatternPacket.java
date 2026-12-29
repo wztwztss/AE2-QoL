@@ -30,6 +30,8 @@ import io.netty.buffer.ByteBuf;
 public class SwapPatternPacket implements IMessage {
 
     public List<IAEStack<?>> slotStacks;
+    private boolean valid;
+    private boolean request;
 
     public SwapPatternPacket() {}
 
@@ -39,9 +41,17 @@ public class SwapPatternPacket implements IMessage {
 
     @Override
     public void fromBytes(ByteBuf buf) {
+        valid = false;
+        request = false;
         try {
             int count = buf.readInt();
             // 恶意包防护：预分配容量钳制，防止 new ArrayList<>(巨量) OOM（#45 同类），超界按空包处理
+            if (count == -1 && !buf.isReadable()) {
+                slotStacks = null;
+                request = true;
+                valid = true;
+                return;
+            }
             if (count < 0 || count > 64) {
                 slotStacks = null;
                 return;
@@ -76,6 +86,7 @@ public class SwapPatternPacket implements IMessage {
                         slotStacks.add(null);
                 }
             }
+            valid = !buf.isReadable();
         } catch (Throwable t) {
             // 防御性解码：任何异常都不得导致玩家断连
             slotStacks = null;
@@ -116,7 +127,9 @@ public class SwapPatternPacket implements IMessage {
 
         @Override
         public IMessage onMessage(SwapPatternPacket message, MessageContext ctx) {
+            if (!message.valid) return null;
             if (ctx.side == cpw.mods.fml.relauncher.Side.SERVER) {
+                if (!message.request) return null;
                 return handleServer(message, ctx);
             }
             // 客户端分支经 proxy 分发（#74）：Handler 内不得出现 client 类引用
@@ -129,7 +142,9 @@ public class SwapPatternPacket implements IMessage {
             if (player == null) return null;
 
             // 归队到服务端 tick 线程执行，避免 Netty IO 线程并发访问 container/inventory
+            final Container expected = player.openContainer;
             ServerTerminalHelper.scheduleServerTask(() -> {
+                if (!ServerTerminalHelper.isCurrentContainer(player, expected)) return;
                 try {
                     SwapPatternPacket result = doServerSwap(player);
                     if (result != null) {
