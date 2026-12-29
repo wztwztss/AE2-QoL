@@ -34,58 +34,60 @@
  * For more details, see https://docs.gradle.org/8.0.1/userguide/java_library_plugin.html#sec:java_library_configurations_graph
  */
 dependencies {
+    // fix31: pin the actual GTNH 2.9.0_migrated JARs (see docs/GTNH_2.9.0_COMPAT_FIX31.md).
+    // Older version numbers in the historical comments below explain earlier dependency choices only.
     //runtimeOnlyNonPublishable("com.github.GTNewHorizons:NotEnoughItems:2.7.69-GTNH:dev")
     // 4.2.0（RC2）：依赖整体对齐 GTNH 2.9.0-RC-2 实机版本。
     // AE2 / AE2FC 的 RC2 版本（rv3-beta-1083 / 1.5.113）在 GTNH Maven 上无法解析（Cloudflare 525），
     // 因此改为「拷实例 mods 里的 jar 进 libs/ + rfg.deobf()」：既与实机字节码同版本，
     // 又保证编译期拿到 MCP 名（否则覆写 AE2 方法会因 SRG/MCP 不一致而静默失效）。
-    implementation(rfg.deobf(project.files("libs/appliedenergistics2-rv3-beta-1083-GTNH.jar")))
-    implementation("com.github.GTNewHorizons:NotEnoughItems:2.8.155-GTNH:dev") { transitive = false }
+    implementation(rfg.deobf(project.files("libs/appliedenergistics2-rv3-beta-1104-GTNH.jar")))
+    implementation(rfg.deobf(project.files("libs/NotEnoughItems-2.8.178-GTNH.jar")))
     implementation("codechicken:CodeChickenLib:1.7.10-1.1.3.136:dev@jar")
-    implementation(rfg.deobf(project.files("libs/ae2fc-1.5.113-gtnh.jar")))
+    implementation(rfg.deobf(project.files("libs/ae2fc-1.6.3-gtnh.jar")))
     // machindex（4.5.0）：BQ 从 3.8.84 升到实例实机版本 3.8.89。
     // 理由：取证读的是 3.8.89 源码（UUID 键库/属性系统/TaskRetrieval 字段），
     // 若编译基线仍停在 3.8.84，方案里的 API 判断会与编译期不一致，写出对不上的签名。
     // jar 由实例 mods 拷入并锁版本（SHA256 893fbec9…，非 Maven 解析）。
-    compileOnly(project.files("libs/BetterQuesting-3.8.89-GTNH.jar"))
+    compileOnly(project.files("libs/BetterQuesting-3.8.96-GTNH.jar"))
     // 吞并 AEInfinityCell 所需：源质通道 API + Avaritia halo 渲染接口(IHaloRenderItem)
     // 注意：这几条必须 transitive=false —— 新版 POM 会传递 GTNHLib/GTNHExtLib/lwjgl3ify，
     // 而本机离线 Gradle 缓存里没有这些具体版本；本模组源码并不 import GTNHLib，故不需要它们。
-    compileOnly("com.github.GTNewHorizons:ThaumicEnergistics:1.7.60-GTNH:dev") { transitive = false }
-    compileOnly("com.github.GTNewHorizons:Avaritia:1.99:dev") { transitive = false }
+    compileOnly(rfg.deobf(project.files("libs/thaumicenergistics-1.8.2-GTNH.jar")))
+    compileOnly(rfg.deobf(project.files("libs/Avaritia-1.102.jar")))
     // Thaumcraft/EternalSingularity 无 dev 发布，本地发布版 jar 仅用于编译其自有 API/字段（不受 SRG 影响）
     compileOnly(project.files("libs/Thaumcraft-1.7.10-4.2.3.5.jar"))
     compileOnly(project.files("libs/eternalsingularity-1.4.3.jar"))
-    compileOnly(project.files("libs/guidenh-1.3.41.jar"))
-    implementation(project.files("libs/NotEnoughEnergistics-1.7.41.jar"))
+    compileOnly(project.files("libs/guidenh-1.3.61.jar"))
+    implementation(project.files("libs/NotEnoughEnergistics-1.8.0.jar"))
     // 4.5.0-fix12：GTNL 2.9.0 正式实例为 dev-290 构建（libs/sciencenotleisure-dev-290.jar，
     // SHA256 f24749b4…，与实例 mods 的 sciencenotleisure-dev-290-*.jar 逐一字节一致）。
     // 相对 0.2.7-rc2 它把 SuperCraftingInputHatchMEGui 移入 gui.modularui.hatch 子包，
     // 编译基线必须同步换 jar，否则 mixin 按旧包名编译、运行时永不命中（静默失效）。
     // 判定口径以实机 jar 为准（参考源码 v0.2.3 比实机构建还旧）。
-    compileOnly(project.files("libs/sciencenotleisure-dev-290.jar"))
+    compileOnly(project.files("libs/sciencenotleisure-0.2.8.jar"))
     // 4.5.0-fix16：跨模组「档位读取」适配需要把 TST / OTH(123Technology) 的目标类放进编译期，
     // 否则 Mixin 注解处理器报 "Mixin target ... could not be found"（即便用字符串 targets 也逃不掉这层校验）。
     // 两个 jar 直接取自实例 mods（TwistSpaceTechnology-0.8.1.jar、OTHTechnology-2.2.1.1.jar），
     // 只用于解析类名/字段；不加 rfg.deobf，避免改变编译基线。
-    compileOnly(project.files("libs/TwistSpaceTechnology-0.8.1.jar"))
-    compileOnly(project.files("libs/OTHTechnology-2.2.1.1.jar"))
-    compileOnly(project.files("libs/gregtech-5.09.54.205.jar"))
-    compileOnly(project.files("libs/modularui2-2.3.92-1.7.10.jar"))
+    compileOnly(project.files("libs/TwistSpaceTechnology-0.8.6.jar"))
+    compileOnly(project.files("libs/OTHTechnology-2.2.1.5.jar"))
+    compileOnly(project.files("libs/gregtech-5.09.54.279.jar"))
+    compileOnly(project.files("libs/modularui2-2.3.99-1.7.10.jar"))
     // 3.24.x：GTNH-MUI（com.gtnewhorizons.modularui）。整窗移植 WildcardPatternforGTNH 的界面需要它（对方也是
     // compileOnly + runtimeOnlyNonPublishable 这么声明的）。仅编译期需要，运行期由实例的 modularui-1.3.4.jar 提供。
-    compileOnly(project.files("libs/modularui-1.3.4.jar"))
-    compileOnly(project.files("libs/programmablehatches-0.2.0p31.jar"))
-    compileOnly(project.files("libs/ae_wireless_nexus-1.0.2.jar"))
+    compileOnly(project.files("libs/modularui-1.3.5.jar"))
+    compileOnly(project.files("libs/programmablehatches-0.3.0p1.jar"))
+    compileOnly(project.files("libs/ae_wireless_nexus-1.0.3.jar"))
     // StructureLib（GT 依赖，万能维护仓需要 IAlignment 接口）
-    compileOnly("com.github.GTNewHorizons:StructureLib:1.4.45:dev") { transitive = false }
+    compileOnly(rfg.deobf(project.files("libs/structurelib-1.4.47.jar")))
     // 4.1.0 产线管理器：ServerUtilities 团队/声明区 API（jar 从实例 mods 拷入并锁版本；
     // modid=serverutilities 已用包内 mcmod.info 核对——坑 #18）
-    compileOnly(project.files("libs/ServerUtilities-2.4.14.jar"))
+    compileOnly(project.files("libs/ServerUtilities-2.5.12.jar"))
     // RC2 显式补齐：把 AE2/AE2FC 换成 rfg.deobf(文件) 后就没有 POM 传递依赖了，
     // 而这两者在源码里真实使用（GTNHLib: CapabilityProvider；Waila: IWailaDataProvider），必须显式声明。
-    compileOnly("com.github.GTNewHorizons:GTNHLib:0.11.52:dev") { transitive = false }
-    compileOnly("com.github.GTNewHorizons:waila:1.19.34:dev") { transitive = false }
+    compileOnly(rfg.deobf(project.files("libs/gtnhlib-0.11.60.jar")))
+    compileOnly(rfg.deobf(project.files("libs/Waila-1.19.37.jar")))
     // RC2：GT 5.09.54.x 起内部数学改用 JOML（GT jar 是文件依赖，没有 POM 传递，必须显式声明）
     compileOnly("org.joml:joml:1.10.8") { transitive = false }
     // 同上：AE2 1083 的 API 签名里出现 fastutil 类型（Reference2BooleanMap），文件依赖不带传递依赖

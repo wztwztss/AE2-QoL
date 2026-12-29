@@ -89,7 +89,9 @@ public class MTEBufferedDualInputMirror extends DualInputHatchSlave<BufferedDual
      */
     public MTEBufferedDualInputMirror(int aID, String aName, String aNameRegional) {
         super(aID, aName, aNameRegional);
-        boolean removed = Registration.items.remove(new ItemStack(GregTechAPI.sBlockMachines, 1, aID));
+        ItemStack creativeEntry = new ItemStack(GregTechAPI.sBlockMachines, 1, aID);
+        // PH registers a separate ItemStack instance; remove the matching stack, not its object identity.
+        boolean removed = Registration.items.removeIf(stack -> ItemStack.areItemStacksEqual(stack, creativeEntry));
         if (!removed) {
             com.wztwzt.ae2_qof.MyMod.LOG.warn("[AE2QoL] 镜像未能从 PH 创造页清单移除（将同时出现在 PH 创造页）：id={}", aID);
         }

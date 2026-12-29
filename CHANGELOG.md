@@ -1,3 +1,11 @@
+# 4.5.0-fix31（2026-12-29，本地 GTNH 2.9.0 兼容修复分支）
+
+- 修复 PH 编程样板输入总成镜像在 PH 创造页重复出现：父类构造器添加一个新的 ItemStack，原 remove(new ItemStack(...)) 按对象引用匹配失败；改为按物品、数量、meta、NBT 内容匹配移除。保留 MTE ID 32112、配方、绑定及 NBT 行为。
+- 将 20 项游戏 Mod 依赖对齐实际 GTNH 2.9.0_migrated 实例，解决旧 NEI 与 Thaumic Energistics 依赖离线缺失问题；逐个校验依赖 SHA256。
+- OTH 2.2.1.5 的大型电路装配机类名迁移到 com.newmaa.othtech.common.machine.OTELargeCircuitAssembler。javap 确认 checkEnergyHatchTier 两处 mTier 读取仍在。已同步到源码，保留实际运行 fix30 中既有的单类热补丁。
+- 构建：Java 17，Gradle build --offline -x spotlessJavaCheck -x spotlessCheck -x checkstyleMain 成功；Checkstyle 依赖未缓存，未执行；无 JUnit 测试源。仍有 Mixin 注解处理器警告，游戏内注入与功能需要实测。
+- 不改 master、不推送、不替换游戏 JAR、不修改正式存档。本轮依赖清单及验收步骤见 docs/GTNH_2.9.0_COMPAT_FIX31.md。
+
 # 4.5.0-fix30 —— 自适应电网 UI 偏移 + 9.2E 显示上限（2026-11-14）
 
 ## 审查范围

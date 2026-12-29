@@ -258,3 +258,11 @@
 | Mixin 类路径 | 目标类 | 注入点 | 风险/说明 |
 |---|---|---|---|
 | `mixin/ae/MixinBlockIOPortNeighborGuard.java` | `appeng.block.storage.BlockIOPort` | `func_149695_a`（`onNeighborBlockChange`）HEAD，`cancellable`，`remap = false` | `BlockQuestDetector` 复用 `BlockIOPort` 渲染管线，实体却是 `TileQuestDetector`；父类 final 方法会 `checkcast TileIOPort`，邻居更新必崩。仅当 `world.getTileEntity(x,y,z)` 不是 `TileIOPort` 时 `ci.cancel()`；普通 IO 端口与 `TileExIOPort` 不受影响。若 AE2 改动/移除 `func_149695_a`，注入会失效（配置 `required:false`，不会打崩启动，但崩溃会回归），升级 AE2 时必须 `javap` 复核。 |
+
+
+## 2026-12-29 fix31：OTH 大型电路装配机目标包迁移
+- 文件：src/main/java/com/wztwzt/ae2_qof/mixin/compat/MixinOthLargeCircuitAssemblerTier.java
+- OTH 2.2.1.5 真实类：com.newmaa.othtech.common.machine.OTELargeCircuitAssembler（旧 2.2.1.1 无 common）。
+- javap 验证 checkEnergyHatchTier() 的 MTEHatchEnergy.mTier、MTEHatch.mTier 读取仍为 byte，偏移 36/83；Redirect 无需改变逻辑。
+- 本地旧构建 fix30 与游戏里同名 fix30 的 ZIP 内容仅该 class 不同；后者已经是新类名，本轮把热补丁同步源码。
+- 实测：验证 mixin 日志、普通供电仓行为、自适应仓跨档位后处理电压；暂未部署 fix31。

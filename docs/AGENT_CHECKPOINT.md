@@ -1,3 +1,6 @@
+## 2026-12-29：fix31 本地兼容修复（独立分支）
+Dot 已按用户确认的首轮方案：从 master 7338f07 建立 dot/gtnh-2.9.0-compat-20261229；修复 PH 镜像创造页条目、同步 OTH 已有二进制热补丁、20 项实机依赖校验、Java 17 离线 build 成功（跳过缺缓存的 Checkstyle 与 Spotless，test NO-SOURCE）。详见 docs/GTNH_2.9.0_COMPAT_FIX31.md。未推送、未部署、未触碰正式存档。下一步须获准部署，创建独立测试存档并验证。
+
 # AGENT_CHECKPOINT 跨智能体接力状态文档
 
 **放置位置**：`docs/AGENT_CHECKPOINT.md`（原模板要求放根目录，应项目方归类要求改放 `docs/`；**根目录不存在副本**——2026-09-25 核实，以 `docs/` 下这一份为唯一来源）

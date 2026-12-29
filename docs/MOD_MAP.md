@@ -160,7 +160,7 @@
 | 通用 | `mixin/TileDriveMixin.java` | `appeng.tile.storage.TileDrive` | `updateState` RETURN，`remap=false`；Infinity Cell 挂载 cellsMap |
 | 通用 | `mixin/compat/MixinTSTIntegratedAssemblyMatrix.java` | TST `com.Nxer.TwistSpaceTechnology.common.machine.TST_IntegratedAssemblyMatrix` | **4.5.0-fix16**：`checkEnergyLimitation()` 内两处 `getfield MTEHatchEnergy/mTier:B`（偏移 33/75）改为 `AdaptiveTierAdapter.effectiveTier(...)`。原因：该方法把 `mTier` 缓存成 `maxVoltage`，自适应仓接高等级电网仍按 IV 封顶配方。`remap=false`、`require=0` |
 | 通用 | `mixin/compat/MixinGtnlEnergyHatchTier.java` | GTNL `com.science.gtnl.common.machine.multiMachineBase.MultiMachineBase` | **4.5.0-fix16**：`checkEnergyHatchTier()` 两处 `mTier` 读取（偏移 33/75）同上；`mEnergyHatchTier` 被 `PrecisionAssembler`/`EngravingLaserPlant`/`IntegratedAssemblyFacility`/`NanoAssemblerMarkL`/`EdenGarden`/`GrandAssemblyLine` 当电压上限 |
-| 通用 | `mixin/compat/MixinOthLargeCircuitAssemblerTier.java` | OTH(123) `com.newmaa.othtech.machine.OTELargeCircuitAssembler` | **4.5.0-fix16**：`checkEnergyHatchTier()` 两处 `mTier` 读取（偏移 36/83）同上；结果进 `machineLimitedVoltage` → `logic.setAvailableVoltage` |
+| 通用 | `mixin/compat/MixinOthLargeCircuitAssemblerTier.java` | OTH(123) `com.newmaa.othtech.common.machine.OTELargeCircuitAssembler` | **4.5.0-fix16**：`checkEnergyHatchTier()` 两处 `mTier` 读取（偏移 36/83）同上；结果进 `machineLimitedVoltage` → `logic.setAvailableVoltage` |
 | 通用 | `mixin/client/MixinTextureMap.java` | `net.minecraft.client.renderer.texture.TextureMap` | **每次** `registerIcons()`/`func_110573_f()` 尾部补注册 25 张 v7 路径（仅 `textureType == 0`）；图标回填 `ModTextures.registerBaked` |
 | client | `mixin/nei/MixinRecipeHandlerRef.java` | `codechicken.nei.recipe.RecipeHandlerRef` | `fillCraftingGrid`/`craft` HEAD，`remap=false`；捕获配方 handler 名与 GT 配方池 ID |
 | client | `mixin/nei/MixinDefaultOverlayHandler.java` | `codechicken.nei.recipe.DefaultOverlayHandler` | `transferRecipe` HEAD(cancellable) + `@Overwrite assignIngredients`；合并终端 NEI 直传 + 书签优先级 |
@@ -244,3 +244,6 @@
 **与既有功能的接口**：样板上传/撤回（`network/UploadPatternPacket`、`RecallPatternPacket`）、
 供应器定位（`util/ProviderLocator`）、二合一终端（`merged/ContainerMergedTerminal`）全部按
 `IInterfaceViewable.rows()*rowSize()` 取容量 ⇒ 144 槽自动生效，**这些文件本轮未改动**。
+
+
+**fix31:** MTEBufferedDualInputMirror 构造器按 ItemStack.areItemStacksEqual 移除 PH 创造页重复条目；OTH Mixin 目标已对齐 2.2.1.5。详见 GTNH_2.9.0_COMPAT_FIX31.md。
