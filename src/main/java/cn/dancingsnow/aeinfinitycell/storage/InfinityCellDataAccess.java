@@ -44,36 +44,36 @@ public final class InfinityCellDataAccess {
 
         InfinityCellLegacySavedData legacy = (InfinityCellLegacySavedData) serverWorld
             .loadItemData(InfinityCellLegacySavedData.class, InfinityCellLegacySavedData.DATA_NAME);
-        if (legacy == null || legacy.getRecords()
-            .isEmpty()) {
+        if (legacy == null) return;
+        if (!legacy.isLoadedCompletely()) {
+            AEInfinityCell.LOG.error("Legacy infinity cell data could not be fully loaded; original retained");
             return;
         }
+        if (legacy.getRecords().isEmpty()) return;
 
         InfinityCellStorage storage = InfinityCellStorage.getInstance();
-        for (Map.Entry<UUID, InfinityCellRecord> entry : legacy.getRecords()
-            .entrySet()) {
+        java.util.Set<UUID> migrated = new java.util.LinkedHashSet<>();
+        for (Map.Entry<UUID, InfinityCellRecord> entry : legacy.getRecords().entrySet()) {
             UUID id = entry.getKey();
-            if (storage.hasCellFile(id)) {
-                continue;
-            }
+            if (storage.hasCellFile(id)) continue;
             InfinityCellRecord dest = storage.getOrCreate(id);
             if (dest == null) {
                 AEInfinityCell.LOG.error("Legacy migration stopped: unreadable cell {}", id);
                 return;
             }
-            dest.readFromNBT(
-                entry.getValue()
-                    .writeToNBT());
+            dest.readFromNBT(entry.getValue().writeToNBT());
             storage.markDirty(id);
+            migrated.add(id);
         }
 
         if (!storage.saveAll()) {
             AEInfinityCell.LOG.error("Legacy infinity cell migration incomplete; original file retained");
             return;
         }
-        for (UUID id : legacy.getRecords()
-            .keySet()) {
-            if (!storage.hasCellFile(id) || storage.getOrCreate(id) == null) {
+        for (UUID id : legacy.getRecords().keySet()) {
+            InfinityCellRecord disk = storage.inspectCell(id);
+            if (disk == null || (migrated.contains(id)
+                && !disk.writeToNBT().equals(legacy.getRecords().get(id).writeToNBT()))) {
                 AEInfinityCell.LOG.error("Legacy migration verification failed for {}; original retained", id);
                 return;
             }

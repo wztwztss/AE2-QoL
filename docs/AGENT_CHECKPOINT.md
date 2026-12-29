@@ -1,3 +1,6 @@
+## 2026-12-29：fix32 无限存储安全修复
+用户批准第二轮：归档恢复丢失、旧整型 NBT 清零、浅快照、saveToDisk 假成功。已实现并成功构建；43 项合成数据断言全部通过，真实 Windows 文件锁时原文件 SHA256 不变。工具 tools/infinity-cell-audit/run.ps1 与说明 docs/INFINITY_STORAGE_FIX32.md。保留 master、正式 fix30 JAR 与存档，未部署。下一轮：Handler 原子抽取、ItemStackKey 缓存发布、智能倍增新版 PH 契约；先取证，勿未经确认改源码。Apeiron 直接 shadow 字段绕过记录锁的跨模组并发问题仍待验证。
+
 ## 2026-12-29：fix31 本地兼容修复（独立分支）
 Dot 已按用户确认的首轮方案：从 master 7338f07 建立 dot/gtnh-2.9.0-compat-20261229；修复 PH 镜像创造页条目、同步 OTH 已有二进制热补丁、20 项实机依赖校验、Java 17 离线 build 成功（跳过缺缓存的 Checkstyle 与 Spotless，test NO-SOURCE）。详见 docs/GTNH_2.9.0_COMPAT_FIX31.md。未推送、未部署、未触碰正式存档。下一步须获准部署，创建独立测试存档并验证。
 

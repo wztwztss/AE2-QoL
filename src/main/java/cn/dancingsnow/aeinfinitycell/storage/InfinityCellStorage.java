@@ -2,6 +2,12 @@ package cn.dancingsnow.aeinfinitycell.storage;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -23,6 +29,7 @@ public final class InfinityCellStorage {
 
     private final Map<UUID, InfinityCellRecord> cache = new LinkedHashMap<UUID, InfinityCellRecord>();
     private final Set<UUID> dirty = new LinkedHashSet<UUID>();
+    private final Set<UUID> unavailableWarnings = new LinkedHashSet<>();
 
     InfinityCellStorage(File directory) {
         this.directory = directory;
@@ -125,15 +132,12 @@ public final class InfinityCellStorage {
 
     /** 只读检视一个元件（不写入进程内缓存；文件缺失/损坏返回 null）。 */
     public synchronized InfinityCellRecord inspectCell(UUID id) {
-        return loadFromDisk(id);
+        return cellFile(id).isFile() ? loadFromDisk(id) : null;
     }
 
     /**
-     * **移动**（不删除）元件数据文件到 {@code data/AEInfinityCell/archive/}。
-     * 移动后该 UUID 立即从读取路径消失——对应元件物品若重新出现将读成**空元件**
-     * （内容保留在 archive，可用 {@link #restoreCell} 找回）。
-     *
-     * @return 人类可读的结果消息（成功/拒绝原因），由调用方转聊天
+     * 移动元件数据到 archive/，绝不删除。归档中的 UUID 不可用，
+     * 必须恢复后才允许读取或写入，避免以空账本覆盖旧内容。
      */
     public synchronized String archiveCell(UUID id) {
         if (id == null) return "UUID 缺失";
@@ -150,13 +154,20 @@ public final class InfinityCellStorage {
         if (target.exists()) {
             return "归档目录已存在同名文件：" + target.getName() + "（先处理它再重试）";
         }
-        cache.remove(id); // 非 dirty 的缓存条目与磁盘一致，逐出安全
+        try {
+            if (hasPendingWrite(id)) return "该元件存在未确认的临时保存文件，拒绝归档，请先人工核对";
+        } catch (IOException e) {
+            AEInfinityCell.LOG.error("Cannot check pending writes for {}", id, e);
+            return "无法核对临时保存文件，拒绝归档";
+        }
         try {
             java.nio.file.Files.move(live.toPath(), target.toPath());
         } catch (IOException e) {
             AEInfinityCell.LOG.error("Failed to archive cell {}", id, e);
             return "归档失败（文件未动）：见服务端日志";
         }
+        // 仅在移动成功后逐出；失败时仍保留原缓存。
+        cache.remove(id);
         AEInfinityCell.LOG.info("Archived infinity cell {} -> {}", live.getName(), target);
         return "已归档（未删除，可用 /ae2qof cell restore 找回）：" + id;
     }
@@ -164,18 +175,26 @@ public final class InfinityCellStorage {
     /** 从归档目录移回（活动文件已存在时拒绝——避免覆盖现网数据）。 */
     public synchronized String restoreCell(UUID id) {
         if (id == null) return "UUID 缺失";
-        File archiveFile = new File(new File(directory, "archive"), id.toString() + ".dat");
+        if (dirty.contains(id)) return "该元件存在未落盘修改，拒绝覆盖： " + id;
+        File archiveFile = archiveFile(id);
         if (!archiveFile.exists()) return "归档目录没有该文件：" + id;
         File live = cellFile(id);
-        if (live != null && live.exists()) {
+        if (!Files.notExists(live.toPath())) {
             return "现网已存在同名数据文件，拒绝覆盖：" + id;
         }
         try {
-            java.nio.file.Files.move(archiveFile.toPath(), live.toPath());
-        } catch (IOException e) {
+            if (hasPendingWrite(id)) return "该元件存在未确认的临时保存文件，拒绝恢复，请先人工核对";
+            NBTTagCompound archivedTag = CompressedStreamTools.read(archiveFile);
+            if (archivedTag == null) throw new IOException("Missing archived root NBT");
+            new InfinityCellRecord().readFromNBT(archivedTag);
+            Files.move(archiveFile.toPath(), live.toPath());
+        } catch (IOException | RuntimeException e) {
             AEInfinityCell.LOG.error("Failed to restore cell {}", id, e);
             return "恢复失败（文件未动）：见服务端日志";
         }
+        // 防止归档期间遗留的空缓存覆盖刚恢复的数据。
+        cache.remove(id);
+        unavailableWarnings.remove(id);
         AEInfinityCell.LOG.info("Restored infinity cell {} -> {}", archiveFile.getName(), live);
         return "已恢复到现网目录：" + id;
     }
@@ -189,15 +208,24 @@ public final class InfinityCellStorage {
             return;
         }
         cache.clear();
+        unavailableWarnings.clear();
     }
 
     private InfinityCellRecord loadFromDisk(UUID id) {
         InfinityCellRecord record = new InfinityCellRecord();
         File file = cellFile(id);
-        if (file == null || !file.exists()) {
-            return record;
-        }
         try {
+            if (Files.notExists(file.toPath())) {
+                // 不可把归档或崩溃遗留的临时数据误当作一个全新元件。
+                if (!Files.notExists(archiveFile(id).toPath()) || hasPendingWrite(id)) {
+                    if (unavailableWarnings.size() >= 1024) unavailableWarnings.clear();
+                    if (unavailableWarnings.add(id)) {
+                        AEInfinityCell.LOG.warn("Infinity cell {} unavailable: archived or pending recovery", id);
+                    }
+                    return null;
+                }
+                return record;
+            }
             NBTTagCompound tag = CompressedStreamTools.read(file);
             if (tag == null) throw new IOException("Missing root NBT in existing cell file");
             record.readFromNBT(tag);
@@ -209,14 +237,39 @@ public final class InfinityCellStorage {
     }
 
     private boolean saveToDisk(UUID id, InfinityCellRecord record, File dir) {
-        File file = new File(dir, id.toString() + ".dat");
+        Path live = cellFile(id).toPath();
+        Path pending = null;
         try {
-            CompressedStreamTools.safeWrite(record.writeToNBT(), file);
+            if (Files.notExists(live) && !Files.notExists(archiveFile(id).toPath())) {
+                throw new IOException("Cell is archived; refusing to create an active file");
+            }
+            // Minecraft 1.7.10 safeWrite 先删旧文件再改名，且忽略 renameTo 的结果。
+            // 同目录临时文件先写入并 force，再原子替换；不支持原子替换时宁可保留 dirty。
+            pending = Files.createTempFile(dir.toPath(), id + ".dat.pending-", ".tmp");
+            CompressedStreamTools.write(record.writeToNBT(), pending.toFile());
+            try (FileChannel channel = FileChannel.open(pending, StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+            Files.move(pending, live, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             return true;
         } catch (IOException | RuntimeException e) {
-            AEInfinityCell.LOG.error("Failed to save cell {}; kept dirty for retry: {}", id, file, e);
+            // 失败的候选文件保留待恢复；不得把原文件删除，也不得将 dirty 标成已保存。
+            AEInfinityCell.LOG.error("Failed to save cell {}; kept dirty for retry: {} pending={}", id, live, pending, e);
             return false;
         }
+    }
+
+    private boolean hasPendingWrite(UUID id) throws IOException {
+        if (Files.notExists(directory.toPath())) return false;
+        // 兼容旧 safeWrite 的 .dat_tmp 以及本版本的独立临时文件。
+        if (!Files.notExists(new File(directory, id + ".dat_tmp").toPath())) return true;
+        try (DirectoryStream<Path> paths = Files.newDirectoryStream(directory.toPath(), id + ".dat.pending-*.tmp")) {
+            return paths.iterator().hasNext();
+        }
+    }
+
+    private File archiveFile(UUID id) {
+        return new File(new File(directory, "archive"), id + ".dat");
     }
 
     private File cellFile(UUID id) {

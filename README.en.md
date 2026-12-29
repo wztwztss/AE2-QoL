@@ -10,7 +10,7 @@ An AE2 quality-of-life mod for **Minecraft 1.7.10 / GT New Horizons**: NEI patte
 > Client-only installs will show the GUIs but the features will not work; server-only installs leave clients without them.
 > (If a Modrinth page marks this mod as client-only, that metadata is wrong — this note is authoritative.)
 
-**Author: wztwzt · Current source version: 4.5.0-fix30 · Reference pack: GTNH 2.9.0 stable**
+**Author: wztwzt · Current source version: 4.5.0-fix32 · Reference pack: GTNH 2.9.0 stable**
 
 > **4.2.0 is the full GTNH 2.9.0 stable compatibility release.** The build baseline and dependency table
 > moved to the 2.9.0-series versions, and it fixes the 2.9.0 stable regression where the MK.III / MK.IV
@@ -29,6 +29,9 @@ An AE2 quality-of-life mod for **Minecraft 1.7.10 / GT New Horizons**: NEI patte
 ### Environment and dependencies
 
 The mod uses **GTNH fork APIs**, not arbitrary Forge 1.7.10/AE2/NEI combinations. See [dependencies.gradle](dependencies.gradle) and [gradle.properties](gradle.properties) for the full build declarations. A `compileOnly` declaration does not prove that startup without that integration has been tested.
+
+
+> Local fix31/fix32 is not a released or in-game-validated build. See [actual pinned dependencies](docs/GTNH_2.9.0_COMPAT_FIX31.md) and [fix32 tests](docs/INFINITY_STORAGE_FIX32.md); the table below is the historical 4.2.0 reference.
 
 | Component | Build reference (4.2.0 / 2.9.0 stable) | Compared instance |
 |---|---|---|

@@ -78,17 +78,23 @@ public final class InfinityCellRecord {
     }
 
     public long getEUAmount() {
-        return eu.longValue();
+        synchronized (lock) {
+            return eu.longValue();
+        }
     }
 
     /** 上游 1.0.5 的访问器；NEI 预览与 Apeiron 的预览 mixin 都按这个形状取 EU 计数。 */
     public CellCount getEUCount() {
-        return eu;
+        synchronized (lock) {
+            return eu.copy();
+        }
     }
 
     /** 本项目 API：不经 long 钳制的 EU 精确值。 */
     public BigInteger getEUAmountExact() {
-        return eu.toBigInteger();
+        synchronized (lock) {
+            return eu.toBigInteger();
+        }
     }
 
     /**
@@ -213,20 +219,27 @@ public final class InfinityCellRecord {
      */
     public Map<ItemStackKey, CellCount> getItemsView() {
         synchronized (lock) {
-            return Collections.unmodifiableMap(new java.util.LinkedHashMap<>(items));
+            return snapshot(items);
         }
     }
 
     public Map<FluidStackKey, CellCount> getFluidsView() {
         synchronized (lock) {
-            return Collections.unmodifiableMap(new java.util.LinkedHashMap<>(fluids));
+            return snapshot(fluids);
         }
     }
 
     public Map<EssentiaStackKey, CellCount> getEssentiaView() {
         synchronized (lock) {
-            return Collections.unmodifiableMap(new java.util.LinkedHashMap<>(essentia));
+            return snapshot(essentia);
         }
+    }
+
+    /** CellCount 可变：只能在记录锁内复制数值；Map 包装只读并不足以隔离账本。 */
+    private static <K> Map<K, CellCount> snapshot(Map<K, CellCount> entries) {
+        Map<K, CellCount> copy = new LinkedHashMap<>();
+        entries.forEach((key, value) -> copy.put(key, value.copy()));
+        return Collections.unmodifiableMap(copy);
     }
 
     // ==================== 计数 ====================
@@ -250,7 +263,9 @@ public final class InfinityCellRecord {
     }
 
     public long getUsedEUTypes() {
-        return eu.isPositive() ? 1L : 0L;
+        synchronized (lock) {
+            return eu.isPositive() ? 1L : 0L;
+        }
     }
 
     public long getStoredItemUnits() {
@@ -272,9 +287,7 @@ public final class InfinityCellRecord {
     }
 
     public long getStoredEUUnits() {
-        synchronized (lock) {
-            return eu.longValue();
-        }
+        return getEUAmount();
     }
 
     // ==================== 序列化 ====================
@@ -292,46 +305,46 @@ public final class InfinityCellRecord {
 
     public void readFromNBT(NBTTagCompound tag) {
         synchronized (lock) {
+            // 先完整解析，任何一项损坏都不发布半份账本；调用者保留原始文件。
+            Map<ItemStackKey, CellCount> loadedItems = new LinkedHashMap<>();
+            Map<FluidStackKey, CellCount> loadedFluids = new LinkedHashMap<>();
+            Map<EssentiaStackKey, CellCount> loadedEssentia = new LinkedHashMap<>();
+            CellCount loadedEU = tag.hasKey(KEY_EU) ? readCount(tag, KEY_EU) : new CellCount();
+            readEntries(readList(tag, KEY_ITEMS), loadedItems, ItemStackKey::readFromNBT);
+            readEntries(readList(tag, KEY_FLUIDS), loadedFluids, FluidStackKey::readFromNBT);
+            readEntries(readList(tag, KEY_ESSENTIA), loadedEssentia, EssentiaStackKey::readFromNBT);
+
             items.clear();
+            items.putAll(loadedItems);
             fluids.clear();
+            fluids.putAll(loadedFluids);
             essentia.clear();
+            essentia.putAll(loadedEssentia);
             eu.clear();
-            if (tag.hasKey(KEY_EU, 8)) {
-                eu.add(CellCount.parse(tag.getString(KEY_EU)));
-            }
-            // 3.35.0-fix3：被丢弃的条目（amount 非 String 的旧格式行）留痕——
-            // "载入 N / 共 M 条" 形式，M > N 即说明发生了丢弃，日志上直接可见。
-            int loadedItems = readEntries(tag.getTagList(KEY_ITEMS, 10), items, ItemStackKey::readFromNBT);
-            int loadedFluids = readEntries(tag.getTagList(KEY_FLUIDS, 10), fluids, FluidStackKey::readFromNBT);
-            int loadedEssentia = readEntries(tag.getTagList(KEY_ESSENTIA, 10), essentia, EssentiaStackKey::readFromNBT);
-            logSkippedIfNeeded(
-                "items",
-                loadedItems,
-                tag.getTagList(KEY_ITEMS, 10)
-                    .tagCount());
-            logSkippedIfNeeded(
-                "fluids",
-                loadedFluids,
-                tag.getTagList(KEY_FLUIDS, 10)
-                    .tagCount());
-            logSkippedIfNeeded(
-                "essentia",
-                loadedEssentia,
-                tag.getTagList(KEY_ESSENTIA, 10)
-                    .tagCount());
+            eu.add(loadedEU);
         }
     }
 
-    /** 3.35.0-fix3：载入数 < 总数时 WARN（含被忽略条数）——把静默丢弃变成可见事件。 */
-    private static void logSkippedIfNeeded(String channel, int loaded, int total) {
-        if (loaded < total) {
-            cn.dancingsnow.aeinfinitycell.AEInfinityCell.LOG.warn(
-                "[AE2QoL] 无限元件读档：{} 通道 {} 条中只有 {} 条载入，{} 条因数量字段为旧格式（long）被忽略" + "——这些内容无法恢复，重新存入即可",
-                channel,
-                total,
-                loaded,
-                total - loaded);
+    private static NBTTagList readList(NBTTagCompound tag, String key) {
+        if (!tag.hasKey(key)) return new NBTTagList();
+        if (!(tag.getTag(key) instanceof NBTTagList list) || (list.tagCount() > 0 && list.func_150303_d() != 10)) {
+            throw new IllegalArgumentException("Invalid cell list: " + key);
         }
+        return list;
+    }
+
+    /** 旧版整型数量完全可无损转换；新版仍用十进制字符串存任意精度。 */
+    private static CellCount readCount(NBTTagCompound tag, String key) {
+        BigInteger amount;
+        if (tag.hasKey(key, 8)) {
+            amount = new BigInteger(tag.getString(key));
+        } else if (tag.hasKey(key, 1) || tag.hasKey(key, 2) || tag.hasKey(key, 3) || tag.hasKey(key, 4)) {
+            amount = BigInteger.valueOf(tag.getLong(key));
+        } else {
+            throw new IllegalArgumentException("Missing or invalid cell amount: " + key);
+        }
+        if (amount.signum() < 0) throw new IllegalArgumentException("Negative cell amount: " + key);
+        return CellCount.parse(amount.toString());
     }
 
     public ItemStack createItemStack(ItemStackKey key, long amount) {
@@ -359,29 +372,17 @@ public final class InfinityCellRecord {
         return list;
     }
 
-    /**
-     * 3.35.0-fix3（审查 P1-12）：读档兼容性丢弃改为**可见**。
-     * 旧格式（数量字段是 long 而非 String）无法表示超限数量，丢弃语义保留（上游 1.0.5 单元测试
-     * {@code legacyLongAmountsAreIgnored} 把它写成预期），但"扔了几个"必须留下痕迹 ——
-     * 否则"数据丢了"与"本来就没有"在日志上无法区分，而迁移链随后还会把源文件归档封存。
-     *
-     * @return 实际载入的条目数；调用方对比 {@code list.tagCount()} 即得被忽略数。
-     */
-    private static <K> int readEntries(NBTTagList list, Map<K, CellCount> entries, KeyReader<K> reader) {
-        int loaded = 0;
+    private static <K> void readEntries(NBTTagList list, Map<K, CellCount> entries, KeyReader<K> reader) {
         for (int i = 0; i < list.tagCount(); i++) {
             NBTTagCompound entry = list.getCompoundTagAt(i);
-            // 旧格式用 long 保存数量，无法表示超限数量，迁移时直接忽略（数量统计见返回值）
-            if (!entry.hasKey(KEY_AMOUNT, 8)) {
-                continue;
-            }
-            CellCount count = CellCount.parse(entry.getString(KEY_AMOUNT));
-            if (count.isPositive()) {
-                entries.put(reader.read(entry), count);
-                loaded++;
+            CellCount count = readCount(entry, KEY_AMOUNT);
+            K key = reader.read(entry);
+            // 写入格式保证一键一行。重复键含义不明确，不擅自覆盖或合并。
+            if (entries.putIfAbsent(key, count) != null) {
+                throw new IllegalArgumentException("Duplicate cell entry at index " + i);
             }
         }
-        return loaded;
+        entries.values().removeIf(count -> !count.isPositive());
     }
 
     private static <K> void add(Map<K, CellCount> map, K key, long amount) {

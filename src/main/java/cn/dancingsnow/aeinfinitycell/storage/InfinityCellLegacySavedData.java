@@ -27,20 +27,34 @@ public final class InfinityCellLegacySavedData extends WorldSavedData {
         return Collections.unmodifiableMap(records);
     }
 
+    private boolean loadedCompletely;
+
+    public boolean isLoadedCompletely() {
+        return loadedCompletely;
+    }
+
     @Override
     public void readFromNBT(NBTTagCompound tag) {
+        // MapStorage 在 readFromNBT 抛出异常后仍可能保留对象，不能留下半份迁移记录。
+        loadedCompletely = false;
         records.clear();
-        NBTTagList list = tag.getTagList(KEY_RECORDS, 10);
+        Map<UUID, InfinityCellRecord> parsed = new LinkedHashMap<>();
+        if (!(tag.getTag(KEY_RECORDS) instanceof NBTTagList list)
+            || (list.tagCount() > 0 && list.func_150303_d() != 10)) {
+            throw new IllegalArgumentException("Invalid legacy cell records");
+        }
         for (int i = 0; i < list.tagCount(); i++) {
             NBTTagCompound entry = list.getCompoundTagAt(i);
             UUID id = parseUuid(entry.getString(KEY_ID));
-            if (id == null) {
-                continue;
+            if (id == null || !entry.hasKey(KEY_DATA, 10) || parsed.containsKey(id)) {
+                throw new IllegalArgumentException("Invalid or duplicate legacy cell entry at index " + i);
             }
             InfinityCellRecord record = new InfinityCellRecord();
             record.readFromNBT(entry.getCompoundTag(KEY_DATA));
-            records.put(id, record);
+            parsed.put(id, record);
         }
+        records.putAll(parsed);
+        loadedCompletely = true;
     }
 
     @Override
