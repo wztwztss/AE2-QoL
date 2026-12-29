@@ -289,7 +289,8 @@ public class AdaptiveHatchHelper {
     }
 
     public boolean isBound() {
-        return networkOwner != null && networkFrequency >= 0;
+        // The terminal and data stick accept every signed int frequency.
+        return networkOwner != null;
     }
 
     public void bind(UUID owner, int frequency) {

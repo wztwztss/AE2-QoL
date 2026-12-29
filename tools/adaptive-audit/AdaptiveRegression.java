@@ -50,6 +50,30 @@ public final class AdaptiveRegression {
         restored.loadNBT(bound);restored.loadNBT(unbound);
         check(!restored.isBound(),"unbound NBT cannot retain old owner");
 
+        NBTTagCompound signedBinding=new NBTTagCompound();
+        signedBinding.setString("ae2qolNO",owner.toString());
+        signedBinding.setInteger("ae2qolNF",Integer.MIN_VALUE);
+        AdaptiveHatchHelper signedHatch=new AdaptiveHatchHelper();
+        signedHatch.setHatchType(HatchType.ENERGY);
+        signedHatch.loadNBT(signedBinding);
+        check(signedHatch.isBound() && signedHatch.getNetworkFrequency()==Integer.MIN_VALUE,
+            "saved owned hatch remains bound on the lowest signed frequency");
+        NBTTagCompound signedRoundTrip=new NBTTagCompound();
+        signedHatch.saveNBT(signedRoundTrip);
+        restored.loadNBT(signedRoundTrip);
+        check(restored.isBound() && owner.equals(restored.getNetworkOwner())
+            && restored.getNetworkFrequency()==Integer.MIN_VALUE,"signed binding survives save and reload");
+        signedBinding.setInteger("ae2qolNF",-1);
+        signedHatch.loadNBT(signedBinding);
+        check(signedHatch.isBound(),"minus one remains a valid owned frequency");
+        signedBinding.setInteger("ae2qolNF",Integer.MAX_VALUE);
+        signedHatch.loadNBT(signedBinding);
+        check(signedHatch.isBound() && signedHatch.getNetworkFrequency()==Integer.MAX_VALUE,
+            "highest signed frequency remains valid");
+        signedBinding.setString("ae2qolNO","invalid-owner");
+        signedHatch.loadNBT(signedBinding);
+        check(!signedHatch.isBound(),"malformed owner never opens an energy binding");
+
         java.lang.reflect.Method deposit;
         try {
             deposit=com.wztwzt.ae2_qof.util.WirelessEnergyTransfer.class.getDeclaredMethod("depositObserved",
