@@ -1,6 +1,6 @@
 param(
   [string]$JavaHome = 'E:\java17',
-  [string]$Version = '4.5.0-fix35',
+  [string]$Version = '4.5.0-fix40',
   [string]$MixinJar = 'E:\wzt\MC\PL genmulu\GT New Horizons 2.9.0_migrated\.minecraft\mods\+unimixins-all-1.7.10-0.3.1.jar'
 )
 $ErrorActionPreference = 'Stop'

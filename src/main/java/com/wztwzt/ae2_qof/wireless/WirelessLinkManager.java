@@ -21,15 +21,12 @@ public class WirelessLinkManager {
         if (te.getWorldObj() == null || te.getWorldObj().isRemote) return;
         if (te.isInvalid()) return;
 
+        te.pruneWirelessConnections();
         String freq = te.getFrequency();
-        if (freq == null || freq.isEmpty()) {
-            if (te.isConnected()) {
+        if (freq == null || freq.isEmpty() || te.isPaused()) {
+            if (te.isConnected() || te.getWirelessConnection() != null) {
                 te.destroyWirelessConnection();
             }
-            return;
-        }
-
-        if (te.isPaused()) {
             return;
         }
 
@@ -42,12 +39,16 @@ public class WirelessLinkManager {
             if (current == null || current == te || !current.isMode() || current.isInvalid() || current.getGridNode(null) == null) {
                 WirelessData.instance()
                     .register(freq, te);
+            } else if (te.getWirelessConnection() != null || te.isConnected()) {
+                // Another sender now owns this frequency; detach this sender's own edges only.
+                te.destroyWirelessConnection();
             }
         } else {
             // Receiver: look up sender and maintain connection
             TileWirelessTransceiver sender = WirelessData.instance()
                 .getSender(freq);
-            if (sender != null && sender != te && sender.isMode() && !sender.isPaused() && !sender.isInvalid()
+            if (sender != null && sender != te && freq.equals(sender.getFrequency()) && sender.isMode()
+                && !sender.isPaused() && !sender.isInvalid() && sender.getWorldObj() != null
                 && sender.getGridNode(null) != null) {
                 String senderPos = sender.getWorldObj().provider.dimensionId + ":"
                     + sender.xCoord
@@ -57,7 +58,7 @@ public class WirelessLinkManager {
                     + sender.zCoord;
                 String expectedPos = te.getOriginalSenderPos();
                 if (expectedPos != null && !expectedPos.isEmpty() && !expectedPos.equals(senderPos)) {
-                    if (te.isConnected()) {
+                    if (te.isConnected() || te.getWirelessConnection() != null) {
                         te.destroyWirelessConnection();
                     }
                     return;
@@ -71,7 +72,8 @@ public class WirelessLinkManager {
                         // Verify the existing connection is still valid and points to the right sender
                         try {
                             IGridNode otherSide = existing.getOtherSide(receiverNode);
-                            if (otherSide == senderNode) {
+                            if (otherSide == senderNode && receiverNode.getConnections().contains(existing)
+                                && senderNode.getConnections().contains(existing)) {
                                 // Connection is good
                                 markConnected(te, sender, senderNode, receiverNode, existing);
                                 return;
@@ -79,13 +81,16 @@ public class WirelessLinkManager {
                         } catch (Throwable ignored) {}
                         // Connection is stale or wrong sender, destroy it
                         te.destroyWirelessConnection();
+                        if (te.getWirelessConnection() != null) return;
                     }
 
-                    // Check if any existing connection to this sender exists in the node's connections
+                    // Reuse only an edge that this remote sender already owns. A physical AE cable
+                    // connection (or a separately managed block link) must never be claimed/destroyed here.
                     for (IGridConnection conn : receiverNode.getConnections()) {
                         if (conn.getOtherSide(receiverNode) == senderNode) {
-                            // Connection already exists in AE2's graph, just track it
-                            markConnected(te, sender, senderNode, receiverNode, conn);
+                            if (sender.hasWirelessConnection(conn) && !conn.hasDirection()) {
+                                markConnected(te, sender, senderNode, receiverNode, conn);
+                            }
                             return;
                         }
                     }
@@ -107,7 +112,7 @@ public class WirelessLinkManager {
                 }
             } else {
                 // No valid sender found, disconnect
-                if (te.isConnected()) {
+                if (te.isConnected() || te.getWirelessConnection() != null) {
                     te.destroyWirelessConnection();
                 }
             }
@@ -158,7 +163,7 @@ public class WirelessLinkManager {
         int max = 32;
         boolean foundPhysical = false;
         for (IGridConnection c : node.getConnections()) {
-            if (c == wirelessConn) {
+            if (c == wirelessConn || te.hasWirelessConnection(c)) {
                 continue;
             }
             try {

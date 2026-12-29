@@ -1,3 +1,8 @@
+## fix40 无线收发器生命周期
+
+- TileWirelessTransceiver / WirelessLinkManager：服务端 setter、空频率周期清理，按连接对象管理一对多无线边、两端状态同步及失败保留重试；不认领物理连接。
+- 实机复现与验证边界：docs/WIRELESS_LIVE_FIX40.md。
+
 ## fix39 批量编码与主机索引
 
 - PatternContainer / PatternSlotTransfer：编码成功标志、容量受限的批量转移、原槽留存。

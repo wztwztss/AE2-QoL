@@ -1,6 +1,11 @@
 package com.wztwzt.ae2_qof.wireless;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.IdentityHashMap;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import net.minecraft.item.ItemStack;
@@ -11,6 +16,7 @@ import net.minecraft.network.play.server.S35PacketUpdateTileEntity;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.common.util.ForgeDirection;
 
+import com.wztwzt.ae2_qof.MyMod;
 import com.wztwzt.ae2_qof.wireless.link.WirelessBlockLinkManager;
 
 import appeng.api.AEApi;
@@ -34,7 +40,9 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     private boolean isConnected;
     private boolean initialized = false;
     private IGridNode gridNode;
-    private IGridConnection wirelessConnection;
+    // One receiver has one wireless edge; a sender may have many. Track by identity.
+    private final Set<IGridConnection> wirelessConnections =
+        Collections.newSetFromMap(new IdentityHashMap<IGridConnection, Boolean>());
     private int tickCounter = 0;
     private boolean isValidating = false;
     private boolean paused = false;
@@ -108,8 +116,16 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     }
 
     public void setMode(boolean mode) {
+        boolean changed = this.mode != mode;
+        if (changed && serverSide()) {
+            if (this.mode) WirelessData.instance().unregisterSender(frequency, this);
+            destroyWirelessConnection();
+        }
         this.mode = mode;
         markDirty();
+        if (changed && worldObj != null && !worldObj.isRemote) {
+            worldObj.markBlockForUpdate(xCoord, yCoord, zCoord);
+        }
     }
 
     public String getFrequency() {
@@ -117,8 +133,24 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     }
 
     public void setFrequency(String frequency) {
-        this.frequency = frequency != null ? frequency : "";
+        String next = frequency != null ? frequency : "";
+        boolean changed = !Objects.equals(this.frequency, next);
+        if (changed) {
+            if (serverSide()) {
+                if (mode) WirelessData.instance().unregisterSender(this.frequency, this);
+                destroyWirelessConnection();
+            }
+            originalSenderPos = "";
+        }
+        this.frequency = next;
         markDirty();
+        if (changed && worldObj != null && !worldObj.isRemote) {
+            worldObj.markBlockForUpdate(xCoord, yCoord, zCoord);
+        }
+    }
+
+    private boolean serverSide() {
+        return worldObj == null || !worldObj.isRemote;
     }
 
     public UUID getOwnerUUID() {
@@ -152,6 +184,7 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     }
 
     public void setPaused(boolean paused) {
+        if (paused && serverSide()) destroyWirelessConnection();
         this.paused = paused;
         markDirty();
         if (worldObj != null) {
@@ -160,11 +193,28 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     }
 
     public IGridConnection getWirelessConnection() {
-        return wirelessConnection;
+        return wirelessConnections.isEmpty() ? null : wirelessConnections.iterator().next();
     }
 
     public void setWirelessConnection(IGridConnection conn) {
-        this.wirelessConnection = conn;
+        if (conn != null) wirelessConnections.add(conn);
+    }
+
+    boolean hasWirelessConnection(IGridConnection conn) {
+        return wirelessConnections.contains(conn);
+    }
+
+    private void forgetWirelessConnection(IGridConnection conn) {
+        if (wirelessConnections.remove(conn)) refreshConnectionStatus();
+    }
+
+    private void refreshConnectionStatus() {
+        if (wirelessConnections.isEmpty()) {
+            setUsedChannels(0);
+            if (isConnected) setConnected(false);
+        } else if (!isConnected) {
+            setConnected(true);
+        }
     }
 
     public int getUsedChannels() {
@@ -192,16 +242,63 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     }
 
     public void destroyWirelessConnection() {
-        if (wirelessConnection != null) {
+        for (IGridConnection conn : new ArrayList<>(wirelessConnections)) {
+            destroyTrackedConnection(conn);
+        }
+        refreshConnectionStatus();
+    }
+
+    private void destroyTrackedConnection(IGridConnection conn) {
+        if (!hasWirelessConnection(conn)) return;
+        IGridNode node = getGridNode(null);
+        IGridNode other = otherSide(conn, node);
+        try {
+            // AE2 removes both endpoints on destroy(). If it already did so, avoid repeating it.
+            if (node == null || other == null || node.getConnections().contains(conn)
+                || other.getConnections().contains(conn)) conn.destroy();
+        } catch (Throwable error) {
+            // Do not forget a possibly still-live edge or open a second one.
+            MyMod.LOG.warn("[AE2QoL] Wireless connection destroy failed; retaining reference for retry", error);
+            return;
+        }
+        forgetBothEndpoints(conn, other);
+    }
+
+    private static IGridNode otherSide(IGridConnection conn, IGridNode node) {
+        if (node == null) return null;
+        try {
+            return conn.getOtherSide(node);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private void forgetBothEndpoints(IGridConnection conn, IGridNode other) {
+        forgetWirelessConnection(conn);
+        try {
+            if (other != null && other.getMachine() instanceof TileWirelessTransceiver) {
+                ((TileWirelessTransceiver) other.getMachine()).forgetWirelessConnection(conn);
+            }
+        } catch (RuntimeException ignored) {
+            // The peer may be unloading; its own tick/lifecycle cleanup can forget the same edge.
+        }
+    }
+
+    /** Forget graph edges that AE2 itself has removed, without destroying them again. */
+    void pruneWirelessConnections() {
+        IGridNode node = getGridNode(null);
+        if (node == null) return;
+        for (IGridConnection conn : new ArrayList<>(wirelessConnections)) {
             try {
-                wirelessConnection.destroy();
-            } catch (Throwable ignored) {}
-            wirelessConnection = null;
+                IGridNode peer = otherSide(conn, node);
+                if (peer != null && (!node.getConnections().contains(conn) || !peer.getConnections().contains(conn))) {
+                    destroyTrackedConnection(conn);
+                }
+            } catch (RuntimeException ignored) {
+                // Unknown graph state: retain the reference instead of creating a second edge.
+            }
         }
-        if (isConnected) {
-            isConnected = false;
-            markDirty();
-        }
+        refreshConnectionStatus();
     }
 
     // ===== IGridHost =====
@@ -302,9 +399,8 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
             tickCounter++;
             if (tickCounter >= 5) {
                 tickCounter = 0;
-                if (frequency != null && !frequency.isEmpty()) {
-                    WirelessLinkManager.process(this);
-                }
+                // Empty/paused receivers still require cleanup; process() already handles both.
+                WirelessLinkManager.process(this);
             }
         }
     }

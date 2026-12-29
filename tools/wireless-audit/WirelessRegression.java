@@ -3,12 +3,15 @@ package com.wztwzt.ae2_qof.wireless;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraftforge.common.util.ForgeDirection;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.IGridConnection;
+import appeng.api.util.IReadOnlyCollection;
 import com.wztwzt.ae2_qof.wireless.link.WirelessBlockLinkData;
 import com.wztwzt.ae2_qof.wireless.link.WirelessBlockLinkManager;
 
@@ -48,6 +51,118 @@ public final class WirelessRegression {
         @Override public boolean isMode() { return mode; }
         @Override public boolean isPaused() { return paused; }
         @Override public IGridNode getGridNode(ForgeDirection direction) { return alive ? fakeNode : null; }
+    }
+
+    // The actual GTNH AE2 interfaces, with an in-memory graph double. No Minecraft world required.
+    private static final class Endpoint extends TileWirelessTransceiver {
+        private final List<IGridConnection> graph = new ArrayList<>();
+        private final IGridNode node = (IGridNode) Proxy.newProxyInstance(IGridNode.class.getClassLoader(),
+            new Class<?>[] { IGridNode.class }, (p,m,a) -> {
+                switch (m.getName()) {
+                    case "getMachine": return this;
+                    case "getConnections": return (IReadOnlyCollection<IGridConnection>) Proxy.newProxyInstance(
+                        IReadOnlyCollection.class.getClassLoader(), new Class<?>[]{IReadOnlyCollection.class},
+                        (q,n,b) -> {
+                            switch (n.getName()) {
+                                case "iterator": return new ArrayList<>(graph).iterator();
+                                case "contains": return graph.stream().anyMatch(edge -> edge == b[0]);
+                                case "size": return graph.size();
+                                case "isEmpty": return graph.isEmpty();
+                                default: throw new UnsupportedOperationException(n.getName());
+                            }
+                        });
+                    default: throw new UnsupportedOperationException(m.getName());
+                }
+            });
+        Endpoint(boolean sender, String frequency) {
+            setOwnerUUID(OWNER);
+            setMode(sender);
+            setFrequency(frequency);
+        }
+        @Override public IGridNode getGridNode(ForgeDirection direction) { return node; }
+        @Override public void markDirty() {}
+    }
+    private static final class Edge {
+        final Endpoint a,b;
+        int destroys;
+        boolean fail;
+        final IGridConnection conn;
+        Edge(Endpoint a, Endpoint b, boolean wireless) {
+            this.a=a;this.b=b;
+            conn=(IGridConnection)Proxy.newProxyInstance(IGridConnection.class.getClassLoader(),
+                new Class<?>[]{IGridConnection.class},(p,m,args)-> {
+                    switch(m.getName()) {
+                        case "getOtherSide": return args[0]==a.node ? b.node : a.node;
+                        case "destroy": destroys++; if(fail)throw new IllegalStateException("injected"); unlink(); return null;
+                        case "hasDirection": return !wireless;
+                        case "equals": return p==args[0];
+                        case "hashCode": return System.identityHashCode(p);
+                        default: throw new UnsupportedOperationException(m.getName());
+                    }
+                });
+            a.graph.add(conn);b.graph.add(conn);
+            if(wireless) {
+                a.setWirelessConnection(conn);b.setWirelessConnection(conn);
+                a.setConnected(true);b.setConnected(true);
+            }
+        }
+        void unlink(){a.graph.remove(conn);b.graph.remove(conn);}
+    }
+
+    private static void testTransceiverLifecycle(WirelessData registry) {
+        Endpoint sender=new Endpoint(true,"f40"), left=new Endpoint(false,"f40"),right=new Endpoint(false,"f40");
+        Endpoint cable=new Endpoint(false,"");
+        check(registry.tryRegister("f40",sender),"live sender registered");
+        Edge a=new Edge(sender,left,true), b=new Edge(sender,right,true), physical=new Edge(left,cable,false);
+        sender.setWirelessConnection(a.conn); // repeated state updates must not duplicate edges
+        left.setUsedChannels(5);
+        left.setOriginalSenderPos("0:10:64:20");
+        left.setFrequency("");
+        check(a.destroys==1&&left.getWirelessConnection()==null&&!left.isConnected(),"clearing one receiver destroys exact wireless edge");
+        check(left.getUsedChannels()==0&&!left.graph.contains(a.conn)&&!sender.graph.contains(a.conn),"cleared receiver graph and channel count reset");
+        check(right.isConnected()&&right.getWirelessConnection()==b.conn&&b.destroys==0,"other receiver remains connected");
+        check(sender.isConnected()&&sender.getWirelessConnection()==b.conn,"sender still shows remaining receiver");
+        check(physical.destroys==0&&left.graph.contains(physical.conn),"physical cable edge is not destroyed");
+        check(registry.getSender("f40")==sender,"receiver change preserves sender registration");
+        check(left.getOriginalSenderPos().isEmpty(),"changing frequency clears the obsolete sender position");
+        sender.setFrequency("different");
+        check(b.destroys==1&&!right.isConnected()&&!sender.isConnected(),"changing sender frequency disconnects all owned links");
+        check(registry.getSender("f40")==null,"changing sender detaches exact prior registration");
+        check(physical.destroys==0,"unrelated physical edge still intact");
+
+        sender.setFrequency("new");
+        right.setFrequency("new");
+        left.setFrequency("new");
+        Edge c=new Edge(sender,left,true), d=new Edge(sender,right,true);
+        sender.setPaused(true);
+        check(c.destroys==1&&d.destroys==1&&!left.isConnected()&&!right.isConnected(),"pausing sender releases every receiver");
+        check(sender.getWirelessConnection()==null&&!sender.isConnected(),"paused sender has no phantom link");
+        sender.setPaused(false);
+        Edge e=new Edge(sender,left,true);
+        e.unlink(); // graph invalidated externally
+        sender.pruneWirelessConnections();
+        check(e.destroys==0&&sender.getWirelessConnection()==null&&left.getWirelessConnection()==null,
+            "externally removed edge is forgotten at both ends without repeated destroy");
+        Edge f=new Edge(sender,left,true);
+        f.fail=true;
+        left.setFrequency("");
+        check(f.destroys==1&&left.getWirelessConnection()==f.conn&&sender.hasWirelessConnection(f.conn),
+            "failed destroy retains the edge for a retry");
+        f.fail=false;
+        left.destroyWirelessConnection();
+        check(f.destroys==2&&!left.isConnected()&&!sender.isConnected(),"retry clears only the confirmed destroyed edge");
+
+        sender.setFrequency("mode");
+        left.setFrequency("mode");
+        check(registry.tryRegister("mode",sender),"sender registered before mode change");
+        Edge g=new Edge(sender,left,true);
+        sender.setMode(false);
+        check(g.destroys==1&&!left.isConnected()&&!sender.isConnected(),"direct sender mode change detaches its edge");
+        check(registry.getSender("mode")==null,"direct sender mode change unregisters old sender only");
+        Edge ghost=new Edge(left,right,true);
+        left.setConnected(false); // a stale visual flag must not block graph cleanup
+        left.setFrequency("");
+        check(ghost.destroys==1&&left.getWirelessConnection()==null&&!right.isConnected(),"false visual status does not hide a live tracked edge");
     }
     @SuppressWarnings("unchecked")
     public static void main(String[] args) throws Exception {
@@ -120,6 +235,8 @@ public final class WirelessRegression {
             check(registry.removeChannelForSender("test",sameOwner,null), "active sender may remove channel");
             check(manager.getLinks("test").isEmpty(), "channel deletion clears runtime links");
             check(registry.getSender("test")==null,"channel deletion removes sender");
+            registry.clear();
+            testTransceiverLifecycle(registry);
         } finally { registry.clear(); }
         System.out.println("Wireless regression: "+assertions+" assertions passed");
     }

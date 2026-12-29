@@ -10,7 +10,7 @@ An AE2 quality-of-life mod for **Minecraft 1.7.10 / GT New Horizons**: NEI patte
 > Client-only installs will show the GUIs but the features will not work; server-only installs leave clients without them.
 > (If a Modrinth page marks this mod as client-only, that metadata is wrong — this note is authoritative.)
 
-**Author: wztwzt · Current source version: 4.5.0-fix39 · Reference pack: GTNH 2.9.0 stable**
+**Author: wztwzt · Current source version: 4.5.0-fix40 · Reference pack: GTNH 2.9.0 stable**
 
 > **4.2.0 is the full GTNH 2.9.0 stable compatibility release.** The build baseline and dependency table
 > moved to the 2.9.0-series versions, and it fixes the 2.9.0 stable regression where the MK.III / MK.IV
@@ -18,7 +18,7 @@ An AE2 quality-of-life mod for **Minecraft 1.7.10 / GT New Horizons**: NEI patte
 > MK.III/IV pattern window on 2.9.0 stable.**
 
 
-> **Development branch notice:** fix31–fix39 are locally built and regression-tested, not yet validated in a running GTNH world. The released installation version below is unchanged.
+> **Development branch notice:** fix39 passed 21 of 22 checks in an isolated GTNH world; fix40 addresses the observed wireless disconnect bug and has been built and passed 259 cross-platform regression checks, but still needs in-game retesting. The released installation version below is unchanged.
 
 ## Installation and upgrades
 
