@@ -25,6 +25,7 @@ public class AdaptiveNetworkManager {
             network = new AdaptiveNetwork(leader, frequency);
             networks.put(key, network);
         }
+        loadStatsFromDisk(network);
         return network;
     }
 
@@ -130,15 +131,11 @@ public class AdaptiveNetworkManager {
 
     private static void loadStatsFromDisk(AdaptiveNetwork network) {
         if (serverWorld == null) return;
-        String key = makeKey(network.getOwner(), network.getFrequency());
-        GridEnergyWorldData worldData = GridEnergyWorldData.get(serverWorld);
-        GridEnergyStats saved = worldData.getStats(key);
-        if (saved != null) {
-            network.replaceStats(saved);
-        }
+        network.restoreStatsOnce(GridEnergyWorldData.get(serverWorld));
     }
 
     private static void saveStatsToDisk(AdaptiveNetwork network) {
+        loadStatsFromDisk(network);
         if (serverWorld == null) return;
         String key = makeKey(network.getOwner(), network.getFrequency());
         GridEnergyWorldData worldData = GridEnergyWorldData.get(serverWorld);
@@ -153,6 +150,7 @@ public class AdaptiveNetworkManager {
         if (serverWorld == null) return;
         GridEnergyWorldData worldData = GridEnergyWorldData.get(serverWorld);
         for (AdaptiveNetwork network : networks.values()) {
+            network.restoreStatsOnce(worldData);
             String key = makeKey(network.getOwner(), network.getFrequency());
             GridEnergyStats stats = network.getStats();
             if (stats != null) {
@@ -189,6 +187,7 @@ public class AdaptiveNetworkManager {
         if (serverWorld == null) return;
         AdaptiveNetwork network = getNetwork(owner, frequency);
         if (network == null) return;
+        loadStatsFromDisk(network);
         String key = makeKey(network.getOwner(), network.getFrequency());
         GridEnergyWorldData worldData = GridEnergyWorldData.get(serverWorld);
         GridEnergyStats stats = network.getStats();

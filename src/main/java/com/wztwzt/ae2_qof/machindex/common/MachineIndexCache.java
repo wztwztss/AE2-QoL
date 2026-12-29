@@ -208,21 +208,21 @@ public final class MachineIndexCache {
             MyMod.LOG.warn("[AE2QoL] machindex 缓存目录创建失败：" + dir.getAbsolutePath());
             return false;
         }
-        File tmp = new File(f.getAbsolutePath() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            CompressedStreamTools.writeCompressed(data.toNbt(), out);
+        java.nio.file.Path tmp = null;
+        try {
+            tmp = java.nio.file.Files.createTempFile(dir.toPath(), "cache-", ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp.toFile())) {
+                CompressedStreamTools.writeCompressed(data.toNbt(), out);
+            }
+            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                tmp, java.nio.file.StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+            java.nio.file.Files.move(tmp, f.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (Throwable t) {
-            MyMod.LOG.warn("[AE2QoL] machindex 缓存写入失败：" + t);
-            deleteQuietly(tmp);
-            return false;
-        }
-        // 先写 tmp 再改名：写到一半崩溃不会留下半份缓存
-        if (f.isFile() && !f.delete()) {
-            MyMod.LOG.warn("[AE2QoL] machindex 旧缓存无法删除，尝试直接覆盖");
-        }
-        if (!tmp.renameTo(f)) {
-            MyMod.LOG.warn("[AE2QoL] machindex 缓存改名失败：" + tmp.getAbsolutePath());
-            deleteQuietly(tmp);
+            MyMod.LOG.warn("[AE2QoL] machindex atomic cache save failed; existing cache preserved", t);
+            if (tmp != null) deleteQuietly(tmp.toFile());
             return false;
         }
         return true;

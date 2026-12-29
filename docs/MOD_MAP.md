@@ -1,3 +1,7 @@
+## fix37 自适应能源网 / 机器索引
+
+AdaptiveNetwork 区分显式配置与恢复状态，AdaptiveNetworkManager 首次可用世界加载历史统计，GridEnergyStats 重置瞬时缓存。WirelessEnergyTransfer.deposit 以实际原始 EU 扣量为准服务于 AdaptiveNetDynamoHatch 与 AdaptiveNetLaserTargetHatch。MachIndexChunkAssembler 按玩家组装受限分片，MachIndexSyncPacket 在服务器线程二次鉴权写 BetterQuesting；MachineIndexCache 原子写缓存。回归和未覆盖范围见 docs/ADAPTIVE_MACHINDEX_FIX37.md。
+
 ## fix36 智能通配符
 
 SmartWildcardExpander 对每条输入规则分别保存材料 -> 矿词，交集后解析各槽；显式输出按对应模板行解析矿词和数量。保留隐式单输出行为、固定槽/副产物及空槽原 NBT；缓存隔离可变 ItemStack 并纳入物品身份。SmartWildcardState.Rule.copy 保留独立 excludes。测试入口 tools/wildcard-audit/run.ps1；基线失败、修复和实测范围详见 docs/SMART_WILDCARD_FIX36.md。

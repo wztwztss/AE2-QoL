@@ -19,6 +19,9 @@ public class AdaptiveNetwork {
 
     private final int[] hatchTiers = new int[HatchType.COUNT];
     private final int[] hatchAmps = new int[HatchType.COUNT];
+    private final boolean[] tierConfigured = new boolean[HatchType.COUNT];
+    private final boolean[] ampConfigured = new boolean[HatchType.COUNT];
+    private boolean statsRestored;
     private GridEnergyStats stats = new GridEnergyStats();
     private boolean hatchListDirty = true;
     private int saveCounter = 0;
@@ -80,11 +83,13 @@ public class AdaptiveNetwork {
 
     public void setHatchTier(HatchType type, int tier) {
         hatchTiers[type.slotIndex] = Math.max(0, Math.min(tier, 15));
+        tierConfigured[type.slotIndex] = true;
         markHatchListDirty();
     }
 
     public void setHatchAmps(HatchType type, int amps) {
         hatchAmps[type.slotIndex] = Math.max(1, amps);
+        ampConfigured[type.slotIndex] = true;
         markHatchListDirty();
     }
 
@@ -110,9 +115,13 @@ public class AdaptiveNetwork {
             // 这堵住"机器+仓所在区块已加载、放终端的区块没加载"时双仓升压整体失效的窗口；
             // 终端随后加载时会 applySettings 推送自己的持久化配置，重新成为权威值。
             // 档位一致的例外：玩家若真把网络档配成 0(ULV)，仓存档也会同步成 0，不会触发回填。
-            if (hatchTiers[ht.slotIndex] == 0 && helper.getCurrentVoltageTier() > 0) {
+            if (!tierConfigured[ht.slotIndex] && hatchTiers[ht.slotIndex] == 0 && helper.getCurrentVoltageTier() > 0) {
                 hatchTiers[ht.slotIndex] = helper.getCurrentVoltageTier();
                 markHatchListDirty();
+            }
+            if (!ampConfigured[ht.slotIndex] && helper.hasSavedAmps()) {
+                hatchAmps[ht.slotIndex] = helper.getCurrentAmps();
+                ampConfigured[ht.slotIndex] = true;
             }
             helper.setVoltageTier(hatchTiers[ht.slotIndex]);
             helper.setAmps(hatchAmps[ht.slotIndex]);
@@ -187,6 +196,20 @@ public class AdaptiveNetwork {
 
     public void replaceStats(GridEnergyStats newStats) {
         this.stats = newStats;
+    }
+
+    /** Restore before any save, independent of whether the terminal or a hatch loads first. */
+    void restoreStatsOnce(GridEnergyWorldData data) {
+        if (statsRestored || data == null) return;
+        GridEnergyStats saved = data.getStats(AdaptiveNetworkManager.makeKey(owner, frequency));
+        if (saved != null) {
+            net.minecraft.nbt.NBTTagCompound snapshot = new net.minecraft.nbt.NBTTagCompound();
+            saved.saveNBT(snapshot);
+            GridEnergyStats restored = new GridEnergyStats();
+            restored.loadNBT(snapshot);
+            replaceStats(restored);
+        }
+        statsRestored = true;
     }
 
     /**

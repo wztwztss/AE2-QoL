@@ -533,6 +533,7 @@ public class CommonProxy {
      * 防止单机切换存档后旧世界的终端、仓室、频道与方块链接残留。
      */
     public void serverStopping(cpw.mods.fml.common.event.FMLServerStoppingEvent event) {
+        com.wztwzt.ae2_qof.machindex.network.MachIndexSyncPacket.clearPending();
         try {
             com.wztwzt.ae2_qof.wildcard.SmartWildcardExpander.clearCache();
         } catch (Throwable t) {

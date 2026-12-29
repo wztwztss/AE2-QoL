@@ -513,7 +513,12 @@ public class AdaptiveNetTerminal extends MTEHatch {
         }
         if (aBase.isServerSide() && networkOwner != null) {
             AdaptiveNetwork network = AdaptiveNetworkManager.getNetwork(networkOwner, networkFrequency);
-            if (network != null) {
+            if (network == null || network.getTerminal() == null) {
+                AdaptiveNetworkManager.registerTerminal(this, aBase.getWorld());
+                network = AdaptiveNetworkManager.getNetwork(networkOwner, networkFrequency);
+                if (network != null && network.getTerminal() == this) applySettings();
+            }
+            if (network != null && network.getTerminal() == this) {
                 // 3.35.0-fix23：统计在 BigInteger 域推进（数据源 = fix3 的精确电网余额；
                 // 旧 getGridEULong 的 9.22E 钳制会让变化/预测行在超限电网下全程失真）
                 network.tickStats(AdaptiveHatchHelper.getGridEUBigInteger(networkOwner));

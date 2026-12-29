@@ -169,6 +169,7 @@ public class GridEnergyStats {
     }
 
     public void loadNBT(NBTTagCompound nbt) {
+        reset();
         totalInput = readBig(nbt, "gridTotalInX", "gridTotalIn");
         totalOutput = readBig(nbt, "gridTotalOutX", "gridTotalOut");
         gridEU_10min_ago = readBig(nbt, "gridEU10mX", "gridEU10m");

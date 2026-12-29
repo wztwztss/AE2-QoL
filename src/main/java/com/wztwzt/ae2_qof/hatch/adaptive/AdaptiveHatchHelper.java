@@ -30,6 +30,7 @@ public class AdaptiveHatchHelper {
     private int networkFrequency = 0;
     private int currentVoltageTier = 0;
     private int currentAmps = 1;
+    private boolean savedAmps;
     private HatchType hatchType;
     private int posX, posY, posZ, posDim;
     private short cachedMetaId = -1;
@@ -70,6 +71,10 @@ public class AdaptiveHatchHelper {
 
     public int getCurrentVoltageTier() {
         return currentVoltageTier;
+    }
+
+    boolean hasSavedAmps() {
+        return savedAmps;
     }
 
     public int getCurrentAmps() {
@@ -410,6 +415,7 @@ public class AdaptiveHatchHelper {
     }
 
     public void loadNBT(NBTTagCompound aNBT) {
+        networkOwner = null;
         String s = aNBT.getString("ae2qolNO");
         if (s != null && !s.isEmpty()) {
             try {
@@ -417,7 +423,7 @@ public class AdaptiveHatchHelper {
             } catch (IllegalArgumentException ignored) {}
         }
         networkFrequency = aNBT.getInteger("ae2qolNF");
-        currentVoltageTier = aNBT.getInteger("ae2qolVT");
+        currentVoltageTier = Math.max(0, Math.min(15, aNBT.getInteger("ae2qolVT")));
         posX = aNBT.getInteger("ae2qolPX");
         posY = aNBT.getInteger("ae2qolPY");
         posZ = aNBT.getInteger("ae2qolPZ");
@@ -431,6 +437,8 @@ public class AdaptiveHatchHelper {
         lastVoltageTier = aNBT.getInteger("ae2qolLVT");
         lastAmps = aNBT.getInteger("ae2qolLA");
         if (lastAmps <= 0) lastAmps = 1;
+        savedAmps = aNBT.hasKey("ae2qolLA");
+        currentAmps = lastAmps;
         lastGridEU = aNBT.getLong("ae2qolLGE");
     }
 

@@ -1,8 +1,12 @@
 package com.wztwzt.ae2_qof.machindex.network;
 
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.util.zip.GZIPInputStream;
 import java.util.UUID;
 
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -39,10 +43,10 @@ import io.netty.buffer.ByteBuf;
 public class MachIndexSyncPacket implements IMessage {
 
     /** 单片负载上限（留足余量，避免超过 1.7.10 的包长限制）。 */
-    public static final int CHUNK_SIZE = 16 * 1024;
+    public static final int CHUNK_SIZE = MachIndexChunkAssembler.CHUNK_SIZE;
 
     /** 一次传输最多多少片（防御性上限：16KB × 256 ≈ 4MB，远超实际需要）。 */
-    private static final int MAX_CHUNKS = 256;
+    private static final int MAX_CHUNKS = MachIndexChunkAssembler.MAX_CHUNKS;
 
     /** 传输标识（同一批分片共享）；不清空会随会话增长，超时/完成即移除。 */
     public String transferId = "";
@@ -98,15 +102,15 @@ public class MachIndexSyncPacket implements IMessage {
     public void fromBytes(ByteBuf buf) {
         try {
             int len = buf.readUnsignedShort();
+            if (len < 1 || len > 64 || buf.readableBytes() < len + 8) throw new IllegalArgumentException("Invalid id");
             byte[] idb = new byte[len];
             buf.readBytes(idb);
             transferId = new String(idb, java.nio.charset.StandardCharsets.UTF_8);
             chunkIndex = buf.readUnsignedShort();
             totalChunks = buf.readUnsignedShort();
             int dlen = buf.readInt();
-            if (dlen < 0 || dlen > CHUNK_SIZE * 2) {
-                data = new byte[0];
-                return;
+            if (dlen <= 0 || dlen > CHUNK_SIZE || buf.readableBytes() != dlen) {
+                throw new IllegalArgumentException("Invalid chunk length");
             }
             data = new byte[dlen];
             buf.readBytes(data);
@@ -114,7 +118,7 @@ public class MachIndexSyncPacket implements IMessage {
             // 防御性解码：坏包不得踢人
             data = new byte[0];
             transferId = "";
-            totalChunks = 1;
+            totalChunks = 0;
         }
     }
 
@@ -131,74 +135,68 @@ public class MachIndexSyncPacket implements IMessage {
     }
 
     /** 服务端侧的分片重组缓冲。 */
-    private static final Map<String, Pending> PENDING = new HashMap<>();
+    private static final MachIndexChunkAssembler PENDING = new MachIndexChunkAssembler();
+    private static final AtomicReference<MachIndexChunkAssembler.Completed> IN_FLIGHT = new AtomicReference<>();
+    private static final int MAX_EXPANDED_BYTES = 32 * 1024 * 1024;
 
-    private static final class Pending {
-
-        byte[][] chunks;
-        int received;
+    static NBTTagCompound decodeBounded(byte[] raw) throws IOException {
+        ByteArrayOutputStream expanded = new ByteArrayOutputStream();
+        try (GZIPInputStream zip = new GZIPInputStream(new ByteArrayInputStream(raw))) {
+            byte[] chunk = new byte[8192];
+            int count;
+            while ((count = zip.read(chunk)) != -1) {
+                if (count > MAX_EXPANDED_BYTES - expanded.size()) throw new IOException("Oversized machindex NBT");
+                expanded.write(chunk, 0, count);
+            }
+        }
+        try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(expanded.toByteArray()))) {
+            return CompressedStreamTools.func_152456_a(input, new net.minecraft.nbt.NBTSizeTracker(MAX_EXPANDED_BYTES));
+        }
     }
 
     public static class Handler implements IMessageHandler<MachIndexSyncPacket, IMessage> {
-
         @Override
         public IMessage onMessage(MachIndexSyncPacket msg, MessageContext ctx) {
             EntityPlayerMP player = ctx.getServerHandler().playerEntity;
             if (player == null) return null;
-            // 安全：只接受 OP（等级 2）推送的索引，避免任意客户端污染任务库
-            if (!player.canCommandSenderUseCommand(2, "ae2qol")) {
-                MyMod.LOG.warn("[AE2QoL] machindex 拒绝非 OP 的索引同步：" + player.getCommandSenderName());
+            if (!player.canCommandSenderUseCommand(2, "ae2qol")) return null;
+            if (!MachIndexPlugin.hasBq()) return null;
+
+            MachIndexChunkAssembler.Completed completed = PENDING.accept(player.getUniqueID(), msg.transferId,
+                msg.chunkIndex, msg.totalChunks, msg.data, System.nanoTime());
+            if (completed == null) return null;
+            if (!IN_FLIGHT.compareAndSet(null, completed)) {
+                MyMod.LOG.warn("[AE2QoL] machindex sync busy; retry after current sync finishes");
                 return null;
             }
-            if (!MachIndexPlugin.hasBq()) return null;
-            if (msg.totalChunks <= 0 || msg.totalChunks > MAX_CHUNKS) return null;
-            if (msg.chunkIndex < 0 || msg.chunkIndex >= msg.totalChunks) return null;
-
-            String id = msg.transferId;
-            synchronized (PENDING) {
-                Pending p = PENDING.get(id);
-                if (p == null || p.chunks.length != msg.totalChunks) {
-                    p = new Pending();
-                    p.chunks = new byte[msg.totalChunks][];
-                    PENDING.put(id, p);
-                }
-                if (p.chunks[msg.chunkIndex] == null) {
-                    p.chunks[msg.chunkIndex] = msg.data;
-                    p.received++;
-                }
-                if (p.received < p.chunks.length) return null;
-                PENDING.remove(id);
-
-                // 全部到齐：拼接 → 反序列化 → 写库
-                try {
-                    int totalLen = 0;
-                    for (byte[] c : p.chunks) totalLen += c.length;
-                    byte[] raw = new byte[totalLen];
-                    int off = 0;
-                    for (byte[] c : p.chunks) {
-                        System.arraycopy(c, 0, raw, off, c.length);
-                        off += c.length;
+            try {
+                com.gtnewhorizon.gtnhlib.util.ServerThreadUtil.addScheduledTask(() -> {
+                    try {
+                        if (!PENDING.isCurrent(completed)) return;
+                        net.minecraft.server.MinecraftServer server = net.minecraft.server.MinecraftServer.getServer();
+                        if (server == null || server.getConfigurationManager() == null
+                            || server.getConfigurationManager().func_152612_a(player.getCommandSenderName()) != player
+                            || !player.canCommandSenderUseCommand(2, "ae2qol") || !MachIndexPlugin.hasBq()) return;
+                        IndexModel.ScanResult result = IndexModel.ScanResult.fromNbt(decodeBounded(completed.data));
+                        MyMod.LOG.info("[AE2QoL] machindex sync: quests={}, machines={}", result.quests.size(),
+                            result.machines.size());
+                        MachIndexServerBridge.applyOnServer(result, "client-sync");
+                    } catch (Throwable t) {
+                        MyMod.LOG.error("[AE2QoL] machindex sync failed", t);
+                    } finally {
+                        IN_FLIGHT.compareAndSet(completed, null);
                     }
-                    NBTTagCompound nbt = CompressedStreamTools.readCompressed(new java.io.ByteArrayInputStream(raw));
-                    IndexModel.ScanResult result = IndexModel.ScanResult.fromNbt(nbt);
-                    MyMod.LOG.info(
-                        "[AE2QoL] machindex 收到客户端索引：" + result.quests.size()
-                            + " 任务 / "
-                            + result.machines.size()
-                            + " 机器 → 写库");
-                    MachIndexServerBridge.applyOnServer(result, "client-sync");
-                } catch (Throwable t) {
-                    MyMod.LOG.error("[AE2QoL] machindex 客户端索引重组/写库失败", t);
-                }
+                }).addListener(() -> IN_FLIGHT.compareAndSet(completed, null), Runnable::run);
+            } catch (RuntimeException failure) {
+                IN_FLIGHT.compareAndSet(completed, null);
+                MyMod.LOG.error("[AE2QoL] Could not schedule machindex sync", failure);
             }
             return null;
         }
     }
 
-    /** 清空缓冲（服务端停止时调用，避免跨存档残留）。 */
     public static void clearPending() {
-        synchronized (PENDING) {
-            PENDING.clear();
-        }
+        PENDING.clear();
+        IN_FLIGHT.set(null);
     }
 }
