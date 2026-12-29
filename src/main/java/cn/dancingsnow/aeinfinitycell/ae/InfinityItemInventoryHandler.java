@@ -63,12 +63,8 @@ public final class InfinityItemInventoryHandler extends AbstractInfinityInventor
         if (key == null) {
             return 0L;
         }
-        long available = record.getItemAmount(key);
-        long extracted = Math.min(available, amount);
-        if (modulate && extracted > 0L) {
-            record.removeItem(key, extracted);
-        }
-        return extracted;
+        // 原子扣减并返回实际取出量，不能返回此前读到的余额。
+        return record.extractItem(key, amount, modulate);
     }
 
     @Override

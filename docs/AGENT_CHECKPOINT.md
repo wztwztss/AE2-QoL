@@ -1,3 +1,6 @@
+## 2026-12-29 fix33：无限存储并发修复
+三个 handler 改为原子 extract 返回值；ItemStackKey 缓存修正发布顺序；50 项合成测试通过，未部署。下一项审查智能倍增，包括 TenkeiTech 1.1.7 的 WrapOperation 六参数桥接、PH 预提取与记账溢出。
+
 ## 2026-12-29：fix32 无限存储安全修复
 用户批准第二轮：归档恢复丢失、旧整型 NBT 清零、浅快照、saveToDisk 假成功。已实现并成功构建；43 项合成数据断言全部通过，真实 Windows 文件锁时原文件 SHA256 不变。工具 tools/infinity-cell-audit/run.ps1 与说明 docs/INFINITY_STORAGE_FIX32.md。保留 master、正式 fix30 JAR 与存档，未部署。下一轮：Handler 原子抽取、ItemStackKey 缓存发布、智能倍增新版 PH 契约；先取证，勿未经确认改源码。Apeiron 直接 shadow 字段绕过记录锁的跨模组并发问题仍待验证。
 

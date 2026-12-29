@@ -43,25 +43,33 @@ public final class ItemStackKey {
     private static final java.util.Map<net.minecraft.item.Item, String> NAME_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
     private boolean resolveUid() {
-        if (uidResolved) {
-            return uidModId != null;
-        }
-        uidResolved = true;
-        try {
-            GameRegistry.UniqueIdentifier id = new GameRegistry.UniqueIdentifier(itemName);
-            uidModId = id.modId;
-            uidName = id.name;
-        } catch (RuntimeException ignored) {
-            uidModId = null;
-            uidName = null;
+        if (!uidResolved) {
+            synchronized (this) {
+                if (!uidResolved) {
+                    try {
+                        GameRegistry.UniqueIdentifier id = new GameRegistry.UniqueIdentifier(itemName);
+                        uidModId = id.modId;
+                        uidName = id.name;
+                    } catch (RuntimeException ignored) {
+                        uidModId = null;
+                        uidName = null;
+                    }
+                    // 先发布完整字段，再发布完成标志；读线程不可见半初始化缓存。
+                    uidResolved = true;
+                }
+            }
         }
         return uidModId != null;
     }
 
     private net.minecraft.item.Item item() {
         if (!itemResolved) {
-            itemResolved = true;
-            cachedItem = resolveUid() ? GameRegistry.findItem(uidModId, uidName) : null;
+            synchronized (this) {
+                if (!itemResolved) {
+                    cachedItem = resolveUid() ? GameRegistry.findItem(uidModId, uidName) : null;
+                    itemResolved = true;
+                }
+            }
         }
         return cachedItem;
     }

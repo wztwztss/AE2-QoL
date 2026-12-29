@@ -29,3 +29,6 @@
 - 第二轮剩余审计：三个 Handler 分开查余额与扣减并忽略实际返回量（并发条件下有风险）；ItemStackKey 先发布完成标志再写缓存结果；智能倍增长乘法边界、PH 0.3.0p1 的 PushStaging/部分接收/预扣失败守恒。均未在本轮重写，下一轮另行审计。
 
 新构建 JAR SHA256: b2a8b570a953a13ffb16666ab7abf6a804d83e89af545708a5d85b86e19da762
+
+## fix33 后续修复
+三个 handler 已改为锁内原子 extract，ItemStackKey UID/Item 缓存使用同步二次检查及最后发布完成标志。50 项断言通过；并发测试是合成记录层验证，非实机跨模组联测。脚本默认版本更新为 fix33；旧 fix32 可用 -Version 4.5.0-fix32（新增并发用例不代表旧 Handler 安全）。

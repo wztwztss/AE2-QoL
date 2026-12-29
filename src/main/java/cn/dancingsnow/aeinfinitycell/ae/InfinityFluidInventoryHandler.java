@@ -41,12 +41,8 @@ public final class InfinityFluidInventoryHandler extends AbstractInfinityInvento
     @Override
     protected long extract(InfinityCellRecord record, IAEFluidStack request, long amount, boolean modulate) {
         FluidStackKey key = FluidStackKey.from(request.getFluidStack());
-        long available = record.getFluidAmount(key);
-        long extracted = Math.min(available, amount);
-        if (modulate && extracted > 0L) {
-            record.removeFluid(key, extracted);
-        }
-        return extracted;
+        // 原子扣减并返回实际取出量，不能返回此前读到的余额。
+        return record.extractFluid(key, amount, modulate);
     }
 
     @Override

@@ -186,6 +186,69 @@ public class InfinityStorageRegression {
         ok(new InfinityCellStorage(failDir.toFile()).getOrCreate(oldId) == null, "legacy pending file prevents empty record");
     }
 
+    private static void verifyConcurrentExtractionAndCache() throws Exception {
+        InfinityCellRecord record = new InfinityCellRecord();
+        record.addItem(item(), 1000);
+        record.addFluid(fluid(), 1000);
+        record.addEssentia(essentia(), 1000);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        java.util.concurrent.atomic.AtomicLong itemTotal = new java.util.concurrent.atomic.AtomicLong();
+        java.util.concurrent.atomic.AtomicLong fluidTotal = new java.util.concurrent.atomic.AtomicLong();
+        java.util.concurrent.atomic.AtomicLong essentiaTotal = new java.util.concurrent.atomic.AtomicLong();
+        java.util.List<java.util.concurrent.Future<?>> tasks = new java.util.ArrayList<>();
+        java.util.concurrent.CountDownLatch begin = new java.util.concurrent.CountDownLatch(1);
+        for (int i = 0; i < 8; i++) {
+            tasks.add(pool.submit(() -> {
+                begin.await();
+                for (int j = 0; j < 80; j++) {
+                    itemTotal.addAndGet(record.extractItem(item(), 3, true));
+                    fluidTotal.addAndGet(record.extractFluid(fluid(), 3, true));
+                    essentiaTotal.addAndGet(record.extractEssentia(essentia(), 3, true));
+                }
+                return null;
+            }));
+        }
+        begin.countDown();
+        try {
+            for (java.util.concurrent.Future<?> future : tasks) future.get();
+        } finally { pool.shutdownNow(); }
+        eq(1000L, itemTotal.get(), "concurrent item extracted total");
+        eq(1000L, fluidTotal.get(), "concurrent fluid extracted total");
+        eq(1000L, essentiaTotal.get(), "concurrent essentia extracted total");
+        ok(record.getItemAmount(item()) == 0 && record.getFluidAmount(fluid()) == 0
+            && record.getEssentiaAmount(essentia()) == 0, "concurrent ledger exactly drained");
+        record.addFluid(fluid(), 10);
+        eq(10L, record.extractFluid(fluid(), 20, false), "simulate reports available amount");
+        eq(10L, record.getFluidAmount(fluid()), "simulate leaves amount unchanged");
+
+        java.lang.reflect.Method resolve = ItemStackKey.class.getDeclaredMethod("resolveUid");
+        resolve.setAccessible(true);
+        java.lang.reflect.Field mod = ItemStackKey.class.getDeclaredField("uidModId");
+        java.lang.reflect.Field name = ItemStackKey.class.getDeclaredField("uidName");
+        mod.setAccessible(true);
+        name.setAccessible(true);
+        java.util.concurrent.ExecutorService readers = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            for (int round = 0; round < 40; round++) {
+                ItemStackKey key = item();
+                java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+                java.util.List<java.util.concurrent.Future<Boolean>> results = new java.util.ArrayList<>();
+                for (int i = 0; i < 8; i++) {
+                    results.add(readers.submit(() -> {
+                        gate.await();
+                        return Boolean.TRUE.equals(resolve.invoke(key))
+                            && "test".equals(mod.get(key)) && "stone".equals(name.get(key));
+                    }));
+                }
+                gate.countDown();
+                for (java.util.concurrent.Future<Boolean> result : results) {
+                    if (!result.get()) throw new AssertionError("half-published item UID");
+                }
+            }
+        } finally { readers.shutdownNow(); }
+        ok(true, "320 concurrent UID reads see complete values");
+    }
+
     public static void main(String[] args) throws Exception {
         Path root = Paths.get(args[0]);
         if ("locked".equals(args[1])) {
@@ -197,6 +260,7 @@ public class InfinityStorageRegression {
             eq(123L, s.inspectCell(LOCKED_ID).getFluidAmount(fluid()), "old locked file still contains original data");
         } else {
             verifyLegacyAndSnapshots();
+            verifyConcurrentExtractionAndCache();
             verifyStore(root);
             InfinityCellStorage s = store(root.resolve("locked"));
             s.getOrCreate(LOCKED_ID).addFluid(fluid(), 123);

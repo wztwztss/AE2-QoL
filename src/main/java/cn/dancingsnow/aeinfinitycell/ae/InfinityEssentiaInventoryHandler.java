@@ -32,12 +32,8 @@ public final class InfinityEssentiaInventoryHandler extends AbstractInfinityInve
     @Override
     protected long extract(InfinityCellRecord record, AEEssentiaStack request, long amount, boolean modulate) {
         EssentiaStackKey key = EssentiaStackKey.from(request);
-        long available = record.getEssentiaAmount(key);
-        long extracted = Math.min(available, amount);
-        if (modulate && extracted > 0L) {
-            record.removeEssentia(key, extracted);
-        }
-        return extracted;
+        // 原子扣减并返回实际取出量，不能返回此前读到的余额。
+        return record.extractEssentia(key, amount, modulate);
     }
 
     @Override
