@@ -2,7 +2,6 @@ package com.wztwzt.ae2_qof.hatch.adaptive;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -114,18 +113,14 @@ public final class AdaptiveHostIndex {
         List<AdaptiveHatchHelper> helpers = network == null ? java.util.Collections.<AdaptiveHatchHelper>emptyList()
             : network.getAllHelpers();
 
-        Map<String, AdaptiveHatchHelper> byPos = new HashMap<>();
-        for (AdaptiveHatchHelper h : helpers) {
-            byPos.put(posKey(h.getDim(), h.getX(), h.getY(), h.getZ()), h);
-        }
+        Set<AdaptiveHatchHelper> networkHelpers = new HashSet<>(helpers);
 
         Map<String, HostGroup> groups = new LinkedHashMap<>();
         Set<String> claimed = new HashSet<>();
 
         for (MTEMultiBlockBase host : MultiblockRegistry.snapshot()) {
-            if (host == null) continue;
+            if (!MultiblockRegistry.isLive(host) || !host.mMachine) continue;
             IGregTechTileEntity base = host.getBaseMetaTileEntity();
-            if (base == null || base.getWorld() == null || base.getWorld().isRemote) continue;
             int hdim = base.getWorld().provider.dimensionId;
             int hx = base.getXCoord();
             int hy = base.getYCoord();
@@ -142,17 +137,22 @@ public final class AdaptiveHostIndex {
             }
 
             HostGroup group = null;
+            Set<MTEHatch> seen = new HashSet<>();
             for (MTEHatch hatch : candidates) {
-                if (hatch == null) continue;
+                if (!MultiblockRegistry.isLive(hatch) || !seen.add(hatch)) continue;
                 IGregTechTileEntity hb = hatch.getBaseMetaTileEntity();
-                if (hb == null || hb.getWorld() == null) continue;
+                if (hb.getWorld() != base.getWorld()) continue;
                 String k = posKey(hb.getWorld().provider.dimensionId, hb.getXCoord(), hb.getYCoord(), hb.getZCoord());
-                if (!claimed.add(k)) continue;
 
-                AdaptiveHatchHelper helper = byPos.get(k);
+                AdaptiveHatchHelper helper = helperOf(hatch);
                 boolean compat = helper == null
                     && (HatchType.isTecTechLaserSource(hatch) || HatchType.isTecTechLaserTarget(hatch));
-                if (helper == null && !compat) continue;
+                if (helper != null) {
+                    if (!networkHelpers.contains(helper) || !java.util.Objects.equals(owner, helper.getNetworkOwner())
+                        || frequency != helper.getNetworkFrequency()
+                        || !k.equals(posKey(helper.getDim(), helper.getX(), helper.getY(), helper.getZ()))
+                        || !claimed.add(k)) continue;
+                } else if (!compat) continue;
 
                 if (group == null) {
                     String gk = posKey(hdim, hx, hy, hz);
@@ -186,15 +186,22 @@ public final class AdaptiveHostIndex {
     }
 
     /** 某个仓（我们的）所在方块上的 MTE id；取不到返回 -1。 */
+    public static AdaptiveHatchHelper helperOf(gregtech.api.interfaces.metatileentity.IMetaTileEntity hatch) {
+        if (hatch instanceof AdaptiveNetHatch h) return h.getHelper();
+        if (hatch instanceof AdaptiveNetLaserHatch h) return h.getHelper();
+        if (hatch instanceof AdaptiveNetDynamoHatch h) return h.getHelper();
+        if (hatch instanceof AdaptiveNetLaserTargetHatch h) return h.getHelper();
+        return null;
+    }
+
     public static int hatchMetaIdOf(AdaptiveHatchHelper helper) {
         try {
-            net.minecraft.world.WorldServer ws = net.minecraft.server.MinecraftServer.getServer()
-                .worldServerForDimension(helper.getDim());
-            if (ws == null) return -1;
+            net.minecraft.world.WorldServer ws = net.minecraftforge.common.DimensionManager.getWorld(helper.getDim());
+            if (ws == null || !ws.blockExists(helper.getX(), helper.getY(), helper.getZ())) return -1;
             net.minecraft.tileentity.TileEntity te = ws.getTileEntity(helper.getX(), helper.getY(), helper.getZ());
             if (!(te instanceof IGregTechTileEntity)) return -1;
             gregtech.api.interfaces.metatileentity.IMetaTileEntity mte = ((IGregTechTileEntity) te).getMetaTileEntity();
-            if (mte == null) return -1;
+            if (mte == null || helperOf(mte) != helper) return -1;
             net.minecraft.item.ItemStack stack = mte.getStackForm(1L);
             return stack == null ? -1 : stack.getItemDamage();
         } catch (Throwable t) {
@@ -383,7 +390,11 @@ public final class AdaptiveHostIndex {
         // 3.35.0-fix18（第 2 级）：**发现与写入解耦** —— 兼容仓清单按 (owner,frequency) 缓存 5 秒
         // TTL；安培写入仍每秒执行（写到缓存清单上）。全量扫描 20 tick 一次 → 100 tick 一次；
         // 新激光仓插上最多 5 秒被发现（安培本来就要周期重写——不进 NBT——5 秒发现延迟无感知）。
+        Map<MTEMultiBlockBase, Set<MetaTileEntity>> validated = new java.util.IdentityHashMap<>();
+        Set<MetaTileEntity> written = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (CompatEntry e : compatSnapshot(owner, frequency)) {
+            if (!validated.computeIfAbsent(e.host, h -> validCompatHatches(h, network)).contains(e.mte)
+                || !written.add(e.mte)) continue;
             if (e.isSource) {
                 writeAmperes(e.mte, HatchType.LASER_SOURCE, wantedSource);
             } else {
@@ -395,10 +406,12 @@ public final class AdaptiveHostIndex {
     /** 3.35.0-fix18（P2-12）：一条兼容仓快照（mte + 槽位向）。 */
     private static final class CompatEntry {
 
+        final MTEMultiBlockBase host;
         final MetaTileEntity mte;
         final boolean isSource;
 
-        CompatEntry(MetaTileEntity mte, boolean isSource) {
+        CompatEntry(MTEMultiBlockBase host, MetaTileEntity mte, boolean isSource) {
+            this.host = host;
             this.mte = mte;
             this.isSource = isSource;
         }
@@ -433,9 +446,9 @@ public final class AdaptiveHostIndex {
             for (MetaTileEntity mte : group.compat) {
                 if (mte == null) continue;
                 if (HatchType.isTecTechLaserSource(mte)) {
-                    entries.add(new CompatEntry(mte, true));
+                    entries.add(new CompatEntry(group.host, mte, true));
                 } else if (HatchType.isTecTechLaserTarget(mte)) {
-                    entries.add(new CompatEntry(mte, false));
+                    entries.add(new CompatEntry(group.host, mte, false));
                 }
             }
         }
@@ -446,6 +459,37 @@ public final class AdaptiveHostIndex {
         return entries;
     }
 
+    /** A cached hatch may have been rebound or removed in the five seconds since scanning. */
+    private static Set<MetaTileEntity> validCompatHatches(MTEMultiBlockBase host, AdaptiveNetwork network) {
+        if (!MultiblockRegistry.isLive(host) || !host.mMachine) return java.util.Collections.emptySet();
+        List<MTEHatch> current = new ArrayList<>();
+        if (host.mEnergyHatches != null) current.addAll(host.mEnergyHatches);
+        if (host.mDynamoHatches != null) current.addAll(host.mDynamoHatches);
+        try {
+            List<MTEHatch> exotic = host.getExoticEnergyHatches();
+            if (exotic != null) current.addAll(exotic);
+        } catch (Throwable t) {
+            return java.util.Collections.emptySet();
+        }
+        Set<AdaptiveHatchHelper> helpers = new HashSet<>(network.getAllHelpers());
+        Set<MetaTileEntity> live = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        boolean attached = false;
+        for (MTEHatch candidate : current) {
+            if (!MultiblockRegistry.isLive(candidate) || !live.add(candidate)) continue;
+            IGregTechTileEntity base = candidate.getBaseMetaTileEntity();
+            if (base.getWorld() != host.getBaseMetaTileEntity().getWorld()) {
+                live.remove(candidate);
+                continue;
+            }
+            AdaptiveHatchHelper helper = helperOf(candidate);
+            if (helper != null && helpers.contains(helper)
+                && java.util.Objects.equals(network.getOwner(), helper.getNetworkOwner())
+                && network.getFrequency() == helper.getNetworkFrequency()
+                && helper.getDim() == base.getWorld().provider.dimensionId && helper.getX() == base.getXCoord()
+                && helper.getY() == base.getYCoord() && helper.getZ() == base.getZCoord()) attached = true;
+        }
+        return attached ? live : java.util.Collections.emptySet();
+    }
     private static boolean writeAmperes(MetaTileEntity mte, HatchType type, int wanted) {
         Class<?> cls = mte.getClass();
         // 3.35.0-fix17（P2-11）：方法查找只做一次（成功入 GET 缓存，失败入负缓存）

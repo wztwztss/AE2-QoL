@@ -11,6 +11,10 @@ public final class TerminalRegression {
     private static boolean bool(Object object,String key)throws Exception {
         Field f=object.getClass().getDeclaredField(key);f.setAccessible(true);return f.getBoolean(object);
     }
+    private static boolean validAction(Object object)throws Exception {
+        java.lang.reflect.Method method=object.getClass().getDeclaredMethod("validAction");
+        method.setAccessible(true);return (Boolean)method.invoke(object);
+    }
     private static final class Endpoint implements com.wztwzt.ae2_qof.util.PatternSlotTransfer.Endpoint {
         net.minecraft.item.ItemStack stack, replace;
         boolean reject, throwAfter; Runnable onSet;
@@ -131,6 +135,48 @@ public final class TerminalRegression {
         appeng.api.networking.IGrid collision=grid(p1,p3);
         check(com.wztwzt.ae2_qof.util.ProviderLocator.find(collision,"D0:1,2,3",0)==null,"ambiguous position without ID rejected");
         check(com.wztwzt.ae2_qof.util.ProviderLocator.find(collision,"D0:1,2,3",System.identityHashCode(p3))==p3,"position collision disambiguated by exact ID");
+
+        // Exact real ItemStack transfers, including failed native encoding and a nearly full inventory.
+        net.minecraft.item.ItemStack encodedType=tagged.copy();encodedType.stackSize=1;
+        java.util.function.Predicate<net.minecraft.item.ItemStack> encodedPredicate=x->x.getItem()==item&&x.hasTagCompound();
+        java.util.function.Predicate<net.minecraft.item.ItemStack> blankPredicate=x->x.getItem()==other;
+        Endpoint bulkOut=new Endpoint(encodedType.copy()), bulkIn=new Endpoint(new net.minecraft.item.ItemStack(other,5));
+        net.minecraft.item.ItemStack[] bulkSlots={null};
+        int transferred=com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveEncodedToInventory(false,true,bulkOut,bulkIn,encodedPredicate,blankPredicate,bulkSlots,64);
+        check(transferred==0&&bulkOut.stack.stackSize==1&&bulkIn.stack.stackSize==5&&bulkSlots[0]==null,"failed encode leaves old output and all blanks unchanged");
+        bulkSlots[0]=encodedType.copy();bulkSlots[0].stackSize=62;
+        transferred=com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveEncodedToInventory(true,true,bulkOut,bulkIn,encodedPredicate,blankPredicate,bulkSlots,64);
+        check(transferred==2&&bulkOut.stack==null&&bulkIn.stack.stackSize==4&&bulkSlots[0].stackSize==64,"batch fills exact remaining capacity and retains unconverted blanks");
+        check(bulkSlots[0].getTagCompound().equals(encodedType.getTagCompound()),"batch retains full encoded NBT");
+        bulkOut=new Endpoint(encodedType.copy());bulkIn=new Endpoint(new net.minecraft.item.ItemStack(other,3));
+        transferred=com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveEncodedToInventory(true,true,bulkOut,bulkIn,encodedPredicate,blankPredicate,bulkSlots,64);
+        check(transferred==0&&bulkOut.stack.stackSize==1&&bulkIn.stack.stackSize==3,"full inventory cannot remove either slot");
+        bulkSlots[0]=null;bulkIn=new Endpoint(type.copy());
+        transferred=com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveEncodedToInventory(true,true,bulkOut,bulkIn,encodedPredicate,blankPredicate,bulkSlots,64);
+        check(transferred==1&&bulkIn.stack.stackSize==1&&bulkSlots[0].stackSize==1,"nonblank input never converted");
+        bulkOut=new Endpoint(encodedType.copy());bulkIn=new Endpoint(new net.minecraft.item.ItemStack(other,3));
+        transferred=com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveEncodedToInventory(true,false,bulkOut,bulkIn,encodedPredicate,blankPredicate,bulkSlots,64);
+        check(transferred==1&&bulkIn.stack.stackSize==3&&bulkSlots[0].stackSize==2,"Shift transfers only output");
+        bulkOut=new Endpoint(encodedType.copy());bulkOut.reject=true;bulkSlots[0]=null;
+        transferred=com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveEncodedToInventory(true,true,bulkOut,bulkIn,encodedPredicate,blankPredicate,bulkSlots,64);
+        check(transferred==0&&bulkSlots[0]==null&&bulkOut.stack.stackSize==1&&bulkIn.stack.stackSize==3,"source rejection cannot duplicate output or convert blanks");
+        bulkOut=new Endpoint(new net.minecraft.item.ItemStack(other,1));
+        transferred=com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveEncodedToInventory(true,true,bulkOut,bulkIn,encodedPredicate,blankPredicate,bulkSlots,64);
+        check(transferred==0&&bulkSlots[0]==null&&bulkIn.stack.stackSize==3,"invalid encoded output cannot convert blanks");
+
+        WirelessDistributorRequestPacket request=new WirelessDistributorRequestPacket();
+        ByteBuf refresh=Unpooled.buffer();new WirelessDistributorRequestPacket(0,0,0).toBytes(refresh);request.fromBytes(refresh);
+        check(bool(request,"valid"),"complete refresh packet is valid at origin");refresh.release();
+        ByteBuf shortRefresh=Unpooled.buffer();shortRefresh.writeInt(0);request.fromBytes(shortRefresh);
+        check(!bool(request,"valid"),"short refresh cannot silently target origin");shortRefresh.release();
+        ByteBuf extraRefresh=Unpooled.buffer();new WirelessDistributorRequestPacket(1,2,3).toBytes(extraRefresh);extraRefresh.writeByte(1);request.fromBytes(extraRefresh);
+        check(!bool(request,"valid"),"refresh with trailing bytes rejected");extraRefresh.release();
+        check(validAction(new StockMonitorActionPacket(0,1,0,1,2,3,0,4,5,6)),"valid stock monitor highlight");
+        check(!validAction(new StockMonitorActionPacket(99,1,0,1,2,3,0,4,5,6)),"unknown stock action rejected before world lookup");
+        check(!validAction(new StockMonitorActionPacket(1,99,0,1,2,3,0,4,5,6)),"unknown stock kind rejected");
+        check(validAction(new HatchActionPacket(1,"owner",0,0,1,2,3,3)),"valid hatch teleport");
+        check(!validAction(new HatchActionPacket(0,"owner",0,0,1,2,3,4)),"invalid hatch highlight color rejected");
+        check(!validAction(new HatchActionPacket(-1,"owner",0,0,1,2,3,0)),"malformed hatch action rejected");
 
         System.out.println("Terminal checks: "+checks+", failures: "+failures);
         if(failures!=0)throw new AssertionError(failures+" checks failed");

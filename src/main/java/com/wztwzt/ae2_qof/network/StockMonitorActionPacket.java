@@ -120,14 +120,22 @@ public class StockMonitorActionPacket implements IMessage {
         buf.writeInt(z);
     }
 
+    private boolean validAction() {
+        return (action == ACTION_HIGHLIGHT || action == ACTION_TELEPORT)
+            && (kind == KIND_COVER || kind == KIND_EMITTER);
+    }
+
     public static class Handler implements IMessageHandler<StockMonitorActionPacket, IMessage> {
 
         @Override
         public IMessage onMessage(StockMonitorActionPacket msg, MessageContext ctx) {
             final EntityPlayerMP player = ctx.getServerHandler().playerEntity;
-            if (player == null) return null;
+            if (player == null || !msg.validAction()) return null;
             // AE2/网络线程 → 服务端 tick 线程（本项目铁则：不要在包线程里动世界/玩家）
-            ServerTerminalHelper.scheduleServerTask(() -> handleServer(player, msg));
+            final net.minecraft.inventory.Container expected = player.openContainer;
+            ServerTerminalHelper.scheduleServerTask(() -> {
+                if (ServerTerminalHelper.isCurrentContainer(player, expected)) handleServer(player, msg);
+            });
             return null;
         }
 
@@ -152,7 +160,7 @@ public class StockMonitorActionPacket implements IMessage {
 
                 MinecraftServer server = MinecraftServer.getServer();
                 if (server == null) return;
-                WorldServer world = server.worldServerForDimension(msg.dim);
+                WorldServer world = net.minecraftforge.common.DimensionManager.getWorld(msg.dim);
                 if (world == null) {
                     chat(player, EnumChatFormatting.RED, "ae2_qof.terminal.dim_unreachable");
                     return;
@@ -202,8 +210,8 @@ public class StockMonitorActionPacket implements IMessage {
         private StockMonitorTerminal findTerminal(int dim, int x, int y, int z) {
             MinecraftServer server = MinecraftServer.getServer();
             if (server == null) return null;
-            WorldServer world = server.worldServerForDimension(dim);
-            if (world == null) return null;
+            WorldServer world = net.minecraftforge.common.DimensionManager.getWorld(dim);
+            if (world == null || !world.blockExists(x, y, z)) return null;
             TileEntity te = world.getTileEntity(x, y, z);
             if (!(te instanceof IGregTechTileEntity)) return null;
             IMetaTileEntity mte = ((IGregTechTileEntity) te).getMetaTileEntity();
@@ -303,7 +311,7 @@ public class StockMonitorActionPacket implements IMessage {
 
         private void handleTeleport(EntityPlayerMP player, int dim, int x, int y, int z) {
             MinecraftServer server = MinecraftServer.getServer();
-            WorldServer targetWorld = server.worldServerForDimension(dim);
+            WorldServer targetWorld = net.minecraftforge.common.DimensionManager.getWorld(dim);
             if (targetWorld == null) {
                 chat(player, EnumChatFormatting.RED, "ae2_qof.terminal.dim_unreachable");
                 return;
@@ -370,7 +378,10 @@ public class StockMonitorActionPacket implements IMessage {
 
         private boolean isStandable(WorldServer world, int x, int y, int z) {
             try {
-                return world.isAirBlock(x, y, z) && world.isAirBlock(x, y + 1, z) && !world.isAirBlock(x, y - 1, z);
+                return y > 0 && y < world.getHeight() - 1
+                    && world.blockExists(x, y - 1, z) && world.blockExists(x, y + 1, z)
+                    && world.isAirBlock(x, y, z) && world.isAirBlock(x, y + 1, z)
+                    && net.minecraft.world.World.doesBlockHaveSolidTopSurface(world, x, y - 1, z);
             } catch (Throwable t) {
                 return false;
             }

@@ -250,7 +250,8 @@ public class PatternContainer implements IOptionalSlotHost {
                 .findMatchingRecipe(ic, playerInv.player.worldObj);
             cOut.setInventorySlotContents(0, is);
             for (int i = 0; i < craftingInv.getSizeInventory(); i++) {
-                recipeCache[i] = craftingInv.getStackInSlot(i);
+                ItemStack cached = craftingInv.getStackInSlot(i);
+                recipeCache[i] = cached == null ? null : cached.copy();
             }
             recipeCache[9] = is;
             return is;
@@ -262,59 +263,53 @@ public class PatternContainer implements IOptionalSlotHost {
 
     // ===== 编码 =====
 
-    public void encode() {
+    public boolean encode() {
         // 1.3.0：编码交给 AE2 原生 PatternEncodingHelper（与 AE2Things PatternContainer.encode 同一路径）。
         // 旧的手搓 encodeItemPattern/encodeFluidPattern 仅作为非本终端容器时的兜底保留。
         if (container instanceof ContainerMergedTerminal cmt) {
-            if (AE2PatternEncoder.encode(this, cmt)) return;
+            if (AE2PatternEncoder.encode(this, cmt)) return true;
             MyMod.LOG.info("[Encode] AE2 native encoder returned false");
-            return;
+            return false;
         }
         if (!craftingMode && checkHasFluidPattern()) {
-            encodeFluidPattern();
+            return encodeFluidPattern();
         } else {
-            encodeItemPattern();
+            return encodeItemPattern();
         }
     }
 
     /** 1.3.0 编码按钮 Shift 语义：编码后把产物放进玩家背包。 */
     public void encodeAndMoveToInventory() {
-        encode();
-        moveOutputToInventory(false);
+        moveOutputToInventory(encode(), false);
     }
 
     /** 1.3.0 编码按钮 Ctrl+Shift 语义：编码后把产物与输入槽里的全部空白样板一起放进玩家背包。 */
     public void encodeAllItemAndMoveToInventory() {
-        encode();
-        moveOutputToInventory(true);
+        moveOutputToInventory(encode(), true);
     }
 
-    private void moveOutputToInventory(boolean includeInput) {
-        ItemStack output = patternSlotOUT.getStack();
-        if (output == null) return;
-        ItemStack moved = output.copy();
-        if (includeInput && patternSlotIN.getStack() != null) {
-            moved.stackSize += patternSlotIN.getStack().stackSize;
-            patternSlotIN.putStack(null);
-        }
-        if (!playerInv.addItemStackToInventory(moved)) {
-            playerInv.player.entityDropItem(moved, 0);
-        }
-        patternSlotOUT.putStack(null);
+    private void moveOutputToInventory(boolean encoded, boolean includeInput) {
+        int moved = com.wztwzt.ae2_qof.util.PatternSlotTransfer.moveEncodedToInventory(
+            encoded, includeInput,
+            com.wztwzt.ae2_qof.util.PatternSlotTransfer.slot(patternSlotOUT),
+            com.wztwzt.ae2_qof.util.PatternSlotTransfer.slot(patternSlotIN),
+            stack -> !notPattern(stack) && !isBlankPattern(stack), this::isBlankPattern,
+            playerInv.mainInventory, playerInv.getInventoryStackLimit());
+        if (moved > 0) playerInv.markDirty();
     }
 
-    private void encodeItemPattern() {
+    private boolean encodeItemPattern() {
         ItemStack output = patternSlotOUT.getStack();
         final ItemStack[] in = getInputs();
         final ItemStack[] out = getOutputs();
 
         if (in == null || out == null) {
             MyMod.LOG.info("[Encode] panel empty (in={}, out={}), abort", in != null, out != null);
-            return;
+            return false;
         }
         if (output != null && notPattern(output)) {
             MyMod.LOG.info("[Encode] OUT slot holds non-pattern item, abort");
-            return;
+            return false;
         }
         if (output == null) {
             ItemStack blank = patternSlotIN.getStack();
@@ -327,11 +322,11 @@ public class PatternContainer implements IOptionalSlotHost {
                 // 空白槽为空：直接从网络扣 1 张空白样板（共享数量，编码后所有终端显示同步减一）
                 if (!consumeBlankFromNetwork()) {
                     MyMod.LOG.info("[Encode] no blank pattern in slot and network, abort");
-                    return;
+                    return false;
                 }
             } else {
                 MyMod.LOG.info("[Encode] blank slot holds non-blank item, abort");
-                return;
+                return false;
             }
         }
 
@@ -352,7 +347,7 @@ public class PatternContainer implements IOptionalSlotHost {
                 .maybeStack(1)
                 .orNull();
         }
-        if (output == null) return;
+        if (output == null) return false;
 
         final NBTTagCompound encodedValue = new NBTTagCompound();
         final NBTTagList tagIn = new NBTTagList();
@@ -410,6 +405,7 @@ public class PatternContainer implements IOptionalSlotHost {
         }
 
         patternSlotOUT.putStack(output);
+        return true;
     }
 
     /** 检测处理模式下输入/输出格是否包含流体物品（GT ItemFluidDisplay / ae2fc ItemFluidPacket 等） */
@@ -427,18 +423,18 @@ public class PatternContainer implements IOptionalSlotHost {
      * 流体编码路径：创建 ae2fc ItemFluidEncodedPattern（橙色文字），
      * 通过 FluidPatternDetails 正确序列化流体输入/输出。
      */
-    private void encodeFluidPattern() {
+    private boolean encodeFluidPattern() {
         ItemStack output = patternSlotOUT.getStack();
         final ItemStack[] in = getInputs();
         final ItemStack[] out = getOutputs();
 
         if (in == null || out == null) {
             MyMod.LOG.info("[Encode-Fluid] panel empty (in={}, out={}), abort", in != null, out != null);
-            return;
+            return false;
         }
         if (output != null && notPattern(output)) {
             MyMod.LOG.info("[Encode-Fluid] OUT slot holds non-pattern item, abort");
-            return;
+            return false;
         }
         if (output == null) {
             ItemStack blank = patternSlotIN.getStack();
@@ -450,16 +446,16 @@ public class PatternContainer implements IOptionalSlotHost {
             } else if (blank == null) {
                 if (!consumeBlankFromNetwork()) {
                     MyMod.LOG.info("[Encode-Fluid] no blank pattern in slot and network, abort");
-                    return;
+                    return false;
                 }
             } else {
                 MyMod.LOG.info("[Encode-Fluid] blank slot holds non-blank item, abort");
-                return;
+                return false;
             }
         }
 
         output = ItemAndBlockHolder.PATTERN.stack(1);
-        if (output == null) return;
+        if (output == null) return false;
 
         FluidPatternDetails pattern = new FluidPatternDetails(output);
         IAEStack<?>[] aeInputs = new IAEStack<?>[in.length];
@@ -512,6 +508,7 @@ public class PatternContainer implements IOptionalSlotHost {
         }
 
         patternSlotOUT.putStack(output);
+        return true;
     }
 
     /**

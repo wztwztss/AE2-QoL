@@ -50,6 +50,7 @@ import appeng.util.item.AEItemStack;
  * 两条路径共用同一个开界面方法，差异只有线程。因此本类现在**只做判定**，
  * 真正的开界面动作交给 {@code ServerTerminalHelper.scheduleServerTask} 在服务端 tick 线程执行。
  */
+// fix39: all inventory, grid and crafting GUI checks are now inside the scheduled server task.
 @Mixin(value = PacketPickBlock.class, remap = false)
 public abstract class MixinPacketPickBlock {
 
@@ -66,49 +67,21 @@ public abstract class MixinPacketPickBlock {
         try {
             if (!(player instanceof EntityPlayerMP playerMP)) return;
 
-            ItemStack picked = ae2qol$readPickedBlock(this);
-            if (picked == null || picked.getItem() == null) {
-                // 本该发生：读不到说明 AE2 的私有字段改名/结构变了，记一次以免功能无声失效
-                ServerTerminalHelper.warnOnce("pick-block:no-picked-block", "反射读取 PacketPickBlock.pickedBlock 失败或为空");
-                return;
-            }
-
-            // 背包里已经有这个物品 → 原版会切槽或补齐，交给它（正常放行，不记日志）
-            if (ae2qol$inventoryContains(playerMP, picked)) {
-                return;
-            }
-
-            // 没有可用无线终端（未携带/未绑定/不在范围）→ 交给原版（原版会提示未找到终端）
-            WirelessTerminalGuiObject terminal = ServerTerminalHelper.resolveTerminal(playerMP);
-            if (terminal == null) {
-                return;
-            }
-
-            IAEItemStack target = AEItemStack.create(picked.copy());
-            if (target == null) {
-                ServerTerminalHelper.warnOnce("pick-block:no-ae-stack", "AEItemStack.create 返回空");
-                return;
-            }
-            if (target.getStackSize() <= 0) {
-                target.setStackSize(1);
-            }
-
-            // 网络里还有存量 → 交给原版取物（正常放行，不记日志）
-            if (ServerTerminalHelper.hasNetworkStock(terminal, target)) {
-                return;
-            }
-
-            // 没存量：有样板就打开「要合成多少个」，没有就仍由原版静默处理。
-            // fix52：开界面必须归队到服务端 tick 线程。AE2 的包处理器走的是 FML
-            // FMLEventChannel 的 ServerCustomPacketEvent，运行在网络线程上；在该线程里替换
-            // player.openContainer / 打开界面不会生效。NEI 面板中键那条路径
-            // （RequestCraftingPacket）同样做了归队，实测可用；世界中键原先没有归队，实测无效
-            // ——两条路径共用同一个 openCraftAmountIfCraftable，差异只剩线程，故按 NEI 路径对齐。
-            // 这里也**不再 cancel()**：目标情形下原版自身必然无操作（网络无存量 → 提取结果为空 →
-            // 落到收尾分支直接 return），因此「不拦截」与「拦截」等价，却不必在网络线程上
-            // 改变原版流程。
+            ItemStack raw = ae2qol$readPickedBlock(this);
+            if (raw == null || raw.getItem() == null) return;
+            ItemStack picked = raw.copy();
+            final net.minecraft.inventory.Container expected = playerMP.openContainer;
+            // Only read packet-owned data on the network thread. Vanilla runs normally.
             ServerTerminalHelper.scheduleServerTask(() -> {
                 try {
+                    if (!ServerTerminalHelper.isCurrentContainer(playerMP, expected)
+                        || ae2qol$inventoryContains(playerMP, picked)) return;
+                    WirelessTerminalGuiObject terminal = ServerTerminalHelper.resolveTerminal(playerMP);
+                    if (terminal == null) return;
+                    IAEItemStack target = AEItemStack.create(picked);
+                    if (target == null) return;
+                    if (target.getStackSize() <= 0) target.setStackSize(1);
+                    if (ServerTerminalHelper.hasNetworkStock(terminal, target)) return;
                     ServerTerminalHelper.openCraftAmountIfCraftable(playerMP, terminal, target);
                 } catch (Throwable taskError) {
                     MyMod.LOG.warn("[AE2QoL] pick-block craft-amount task failed: {}", taskError.toString());
@@ -123,7 +96,7 @@ public abstract class MixinPacketPickBlock {
      * 读取 {@code PacketPickBlock.pickedBlock}（私有 final 字段）。
      * 取不到时返回 null，调用方按「放行原版」处理。
      */
-    private static ItemStack ae2qol$readPickedBlock(Object packet) {
+    private static synchronized ItemStack ae2qol$readPickedBlock(Object packet) {
         try {
             if (!ae2qol$pickedBlockFieldResolved) {
                 ae2qol$pickedBlockFieldResolved = true;

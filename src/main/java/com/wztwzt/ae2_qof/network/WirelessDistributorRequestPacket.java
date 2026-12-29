@@ -16,6 +16,7 @@ import io.netty.buffer.ByteBuf;
  */
 public class WirelessDistributorRequestPacket implements IMessage {
 
+    private boolean valid;
     private int x;
     private int y;
     private int z;
@@ -26,14 +27,18 @@ public class WirelessDistributorRequestPacket implements IMessage {
         this.x = x;
         this.y = y;
         this.z = z;
+        this.valid = true;
     }
 
     @Override
     public void fromBytes(ByteBuf buf) {
+        valid = false;
+        if (buf.readableBytes() != 12) return;
         try {
             this.x = buf.readInt();
             this.y = buf.readInt();
             this.z = buf.readInt();
+            this.valid = true;
         } catch (Throwable t) {
             this.x = 0;
             this.y = 0;
@@ -53,8 +58,11 @@ public class WirelessDistributorRequestPacket implements IMessage {
         @Override
         public IMessage onMessage(WirelessDistributorRequestPacket msg, MessageContext ctx) {
             EntityPlayerMP player = ctx.getServerHandler().playerEntity;
-            if (player == null) return null;
-            ServerTerminalHelper.scheduleServerTask(() -> handleServer(player, msg));
+            if (player == null || !msg.valid) return null;
+            final net.minecraft.inventory.Container expected = player.openContainer;
+            ServerTerminalHelper.scheduleServerTask(() -> {
+                if (ServerTerminalHelper.isCurrentContainer(player, expected)) handleServer(player, msg);
+            });
             return null;
         }
 

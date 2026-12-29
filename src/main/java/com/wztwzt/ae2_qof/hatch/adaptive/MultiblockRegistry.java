@@ -27,7 +27,8 @@ public class MultiblockRegistry {
             return;
         }
         IGregTechTileEntity base = mte.getBaseMetaTileEntity();
-        if (base == null || base.getWorld() == null || base.getWorld().isRemote) {
+        if (base == null || base.getWorld() == null || base.getWorld().isRemote || base.isDead()
+            || base.getMetaTileEntity() != mte) {
             return;
         }
         REGISTRY.add(mte);
@@ -48,13 +49,17 @@ public class MultiblockRegistry {
      * 移除已失效的条目（base 为 null、世界已卸载、tile 已死亡）。
      */
     public static void cleanupInvalid() {
-        REGISTRY.removeIf(mte -> {
-            if (mte == null) {
-                return true;
-            }
-            IGregTechTileEntity base = mte.getBaseMetaTileEntity();
-            return base == null || base.getWorld() == null || base.isDead();
-        });
+        REGISTRY.removeIf(mte -> !isLive(mte));
+    }
+
+    /** A replaced or invalid MTE must never be treated as a current controller or hatch. */
+    public static boolean isLive(gregtech.api.metatileentity.MetaTileEntity mte) {
+        if (mte == null) return false;
+        IGregTechTileEntity base = mte.getBaseMetaTileEntity();
+        return base != null && base.getWorld() != null && !base.getWorld().isRemote && !base.isDead()
+            && base.getMetaTileEntity() == mte
+            && base.getWorld().blockExists(base.getXCoord(), base.getYCoord(), base.getZCoord())
+            && base.getWorld().getTileEntity(base.getXCoord(), base.getYCoord(), base.getZCoord()) == base;
     }
 
     /**

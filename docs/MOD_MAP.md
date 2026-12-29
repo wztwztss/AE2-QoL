@@ -1,3 +1,10 @@
+## fix39 批量编码与主机索引
+
+- PatternContainer / PatternSlotTransfer：编码成功标志、容量受限的批量转移、原槽留存。
+- MixinPacketPickBlock：服务器任务重查库存/终端；StockMonitorActionPacket、HatchActionPacket、WirelessDistributorRequestPacket：请求格式及 GUI 生命周期校验。
+- AdaptiveHostIndex / MultiblockRegistry：有效物理主机、成型、helper 身份及绑定重新校验，兼容仓缓存写入前按主机去重。
+- 验证与剩余实际测试见 docs/TERMINAL_HOST_FIX39.md。
+
 ## fix38 终端物流
 
 InventoryTransfer 负责真实背包容量/数量，ServerTerminalHelper 限量提取、只返实际剩余且检查 AE 权限。PatternSlotTransfer 逐槽读回转移单件，明确拒绝回滚、未知结果不重放；Upload/Recall/Matrix 共同使用。ProviderLocator 显式位置失败不再误回落旧 ID。终端排队操作按当前容器/在线状态校验，非法数据包拒绝；测试 tools/terminal-audit/run.ps1，范围见 docs/TERMINAL_FIX38.md。

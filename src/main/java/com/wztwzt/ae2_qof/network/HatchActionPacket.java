@@ -144,6 +144,10 @@ public class HatchActionPacket implements IMessage {
         return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
     }
 
+    private boolean validAction() {
+        return (action == ACTION_HIGHLIGHT || action == ACTION_TELEPORT) && colorType >= 0 && colorType <= 3;
+    }
+
     public static class Handler implements IMessageHandler<HatchActionPacket, IMessage> {
 
         /**
@@ -174,9 +178,12 @@ public class HatchActionPacket implements IMessage {
         @Override
         public IMessage onMessage(HatchActionPacket msg, MessageContext ctx) {
             final EntityPlayerMP player = ctx.getServerHandler().playerEntity;
-            if (player == null) return null;
+            if (player == null || !msg.validAction()) return null;
 
-            ServerTerminalHelper.scheduleServerTask(() -> handleServer(player, msg));
+            final net.minecraft.inventory.Container expected = player.openContainer;
+            ServerTerminalHelper.scheduleServerTask(() -> {
+                if (ServerTerminalHelper.isCurrentContainer(player, expected)) handleServer(player, msg);
+            });
             return null;
         }
 
@@ -233,8 +240,7 @@ public class HatchActionPacket implements IMessage {
                 int z = msg.targetZ;
                 int dim = msg.targetDim;
 
-                WorldServer world = MinecraftServer.getServer()
-                    .worldServerForDimension(dim);
+                WorldServer world = net.minecraftforge.common.DimensionManager.getWorld(dim);
                 if (world == null) return;
                 // 3.32.0：服务端按坐标重新校验（不再信任客户端给的下标），与库存统计终端同款做法
                 if (!world.blockExists(x, y, z)) return;
@@ -300,7 +306,12 @@ public class HatchActionPacket implements IMessage {
             // ① 本网络名单内的仓
             for (AdaptiveHatchHelper h : network.getAllHelpers()) {
                 if (h.getDim() == world.provider.dimensionId && h.getX() == x && h.getY() == y && h.getZ() == z) {
-                    return true;
+                    net.minecraft.tileentity.TileEntity tile = world.getTileEntity(x, y, z);
+                    if (tile instanceof gregtech.api.interfaces.tileentity.IGregTechTileEntity base
+                        && !base.isDead() && com.wztwzt.ae2_qof.hatch.adaptive.AdaptiveHostIndex
+                            .helperOf(base.getMetaTileEntity()) == h
+                        && java.util.Objects.equals(h.getNetworkOwner(), network.getOwner())
+                        && h.getNetworkFrequency() == network.getFrequency()) return true;
                 }
             }
             // ② AE 设备且同一电网
@@ -362,8 +373,7 @@ public class HatchActionPacket implements IMessage {
          * 找不到就提示并取消，而不是把人塞进墙里。
          */
         private void handleTeleport(EntityPlayerMP player, int x, int y, int z, int dim) {
-            WorldServer world = MinecraftServer.getServer()
-                .worldServerForDimension(dim);
+            WorldServer world = net.minecraftforge.common.DimensionManager.getWorld(dim);
             if (world == null) return;
             double[] dest = findSafeSpot(world, x, y, z);
             if (dest == null) {
@@ -435,7 +445,10 @@ public class HatchActionPacket implements IMessage {
 
         private boolean isStandable(WorldServer world, int x, int y, int z) {
             try {
-                return world.isAirBlock(x, y, z) && world.isAirBlock(x, y + 1, z) && !world.isAirBlock(x, y - 1, z);
+                return y > 0 && y < world.getHeight() - 1
+                    && world.blockExists(x, y - 1, z) && world.blockExists(x, y + 1, z)
+                    && world.isAirBlock(x, y, z) && world.isAirBlock(x, y + 1, z)
+                    && net.minecraft.world.World.doesBlockHaveSolidTopSurface(world, x, y - 1, z);
             } catch (Throwable t) {
                 return false;
             }

@@ -1,3 +1,7 @@
+## fix39 PacketPickBlock
+
+保留原有 serverPacketData HEAD 注入、不 cancel。现在包线程只读取包自身的 pickedBlock、复制物品与捕获容器；库存/无线终端/模拟取物/合成 GUI 均在服务器任务执行时校验。已编译，未验证实际 Mixin 注入及游戏内中键行为。
+
 # Mixin 笔记
 
 > AE2‑QoL‑1.7.10‑GTNH
