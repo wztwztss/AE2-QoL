@@ -40,6 +40,7 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     private boolean isConnected;
     private boolean initialized = false;
     private IGridNode gridNode;
+    private boolean gridRefreshPending;
     // One receiver has one wireless edge; a sender may have many. Track by identity.
     private final Set<IGridConnection> wirelessConnections =
         Collections.newSetFromMap(new IdentityHashMap<IGridConnection, Boolean>());
@@ -340,6 +341,7 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
                     .createGridNode(blockProxy);
                 if (gridNode != null) {
                     gridNode.updateState();
+                    gridRefreshPending = true;
                 }
                 initialized = true;
                 if (mode && frequency != null && !frequency.isEmpty()) {
@@ -396,6 +398,11 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     @Override
     public void updateEntity() {
         if (!worldObj.isRemote) {
+            if (gridRefreshPending && gridNode != null) {
+                // During validate(), the chunk may not yet expose neighboring tile entities to AE2.
+                gridRefreshPending = false;
+                gridNode.updateState();
+            }
             tickCounter++;
             if (tickCounter >= 5) {
                 tickCounter = 0;
