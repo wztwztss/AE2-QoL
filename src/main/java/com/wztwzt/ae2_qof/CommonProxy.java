@@ -534,6 +534,11 @@ public class CommonProxy {
      */
     public void serverStopping(cpw.mods.fml.common.event.FMLServerStoppingEvent event) {
         try {
+            com.wztwzt.ae2_qof.wildcard.SmartWildcardExpander.clearCache();
+        } catch (Throwable t) {
+            MyMod.LOG.warn("[AE2QoL] wildcard cache cleanup failed", t);
+        }
+        try {
             com.wztwzt.ae2_qof.hatch.adaptive.AdaptiveNetworkManager.shutdown();
         } catch (Throwable t) {
             MyMod.LOG.warn("[AE2QoL] adaptive shutdown cleanup failed", t);

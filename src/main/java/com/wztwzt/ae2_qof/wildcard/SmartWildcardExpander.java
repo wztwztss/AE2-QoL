@@ -66,6 +66,12 @@ public final class SmartWildcardExpander {
             this.reason = reason;
         }
 
+        private Result copy() {
+            List<ItemStack> copies = new ArrayList<>(patterns.size());
+            for (ItemStack pattern : patterns) copies.add(pattern.copy());
+            return new Result(copies, matchedCandidates, skippedMissingCounterpart, truncated, reason);
+        }
+
         public boolean isEmpty() {
             return patterns.isEmpty();
         }
@@ -138,10 +144,10 @@ public final class SmartWildcardExpander {
         final int cap = Math.max(1, Config.smartWildcardExpandCap);
         final String cacheKey = buildCacheKey(wildcard, cap);
         Result cached = CACHE.get(cacheKey);
-        if (cached != null) return cached;
+        if (cached != null) return cached.copy();
 
         Result fresh = doExpand(wildcard, state, cap);
-        CACHE.put(cacheKey, fresh);
+        CACHE.put(cacheKey, fresh.copy());
         logOnce(cacheKey, fresh, cap);
         return fresh;
     }
@@ -165,15 +171,26 @@ public final class SmartWildcardExpander {
         // 1) 逐规则求材料集（多规则取交集）
         Set<String> materials = null;
         String firstPrefix = null;
+        Map<Integer, Map<String, String>> ruleOreNames = new LinkedHashMap<>();
+        Set<Integer> usedSlots = new LinkedHashSet<>();
+        boolean hasExplicitOutputs = false;
+        String[] oreNames = OreDictionary.getOreNames();
+        Map<String, String> oreNamesByCase = new LinkedHashMap<>();
+        for (String oreName : oreNames) {
+            if (oreName != null) oreNamesByCase.putIfAbsent(oreName.toLowerCase(java.util.Locale.ROOT), oreName);
+        }
         for (SmartWildcardState.Rule rule : state.rulesView()) {
             if (rule == null || rule.matcher == null || rule.matcher.isEmpty()) continue;
-            if (rule.slot < 0 || rule.slot >= templateIn.tagCount()) {
-                MyMod.LOG.warn(
-                    "[AE2QoL] 智能通配样板规则槽位越界，已忽略：slot={} inSize={} matcher={}",
-                    rule.slot,
-                    templateIn.tagCount(),
-                    rule.matcher);
-                continue;
+            if (rule.slot < 0 || rule.slot >= templateIn.tagCount() || !usedSlots.add(rule.slot)
+                || rule.amount <= 0 || rule.amount > Integer.MAX_VALUE
+                || rule.outAmount < 0 || rule.outAmount > Integer.MAX_VALUE) {
+                return new Result(new ArrayList<>(), 0, 0, false, "invalid-rule");
+            }
+            if ((rule.outMatcher != null && !rule.outMatcher.isEmpty()) || rule.outAmount > 0) {
+                if (rule.slot >= templateOut.tagCount()) {
+                    return new Result(new ArrayList<>(), 0, 0, false, "invalid-output-slot");
+                }
+                hasExplicitOutputs |= rule.outMatcher != null && !rule.outMatcher.isEmpty();
             }
             // 没有通配符的规则 = 精确匹配（本来就只命中一个矿辞）：
             // 它既推不出材料名（前缀就是整串），也不该参与材料交集 —— 否则会把整个展开推成空集，
@@ -183,15 +200,18 @@ public final class SmartWildcardExpander {
                 continue;
             }
             Set<String> ruleMaterials = new LinkedHashSet<>();
+            Map<String, String> names = new LinkedHashMap<>();
             String prefix = matcherLiteralPrefix(rule.matcher);
-            for (String oreName : OreDictionary.getOreNames()) {
+            for (String oreName : oreNames) {
                 if (oreName == null || !SmartWildcardState.matches(rule.matcher, oreName)) continue;
                 String material = oreName.length() > prefix.length() ? oreName.substring(prefix.length()) : "";
                 if (material.isEmpty()) continue;
                 // 3.23.2 规则级排除：命中就**不进这条规则**的材料集（总排除在候选阶段另有一套，且优先）
                 if (excludedByRule(rule, oreName, material)) continue;
                 ruleMaterials.add(material);
+                names.putIfAbsent(material, oreName);
             }
+            ruleOreNames.put(rule.slot, names);
             if (firstPrefix == null) firstPrefix = prefix;
             materials = (materials == null) ? ruleMaterials : intersect(materials, ruleMaterials);
         }
@@ -223,7 +243,7 @@ public final class SmartWildcardExpander {
         final String inputPrefix = firstPrefix == null ? "" : firstPrefix;
 
         // 2) 输出侧候选前缀
-        String templateMaterial = templateMaterialName(templateIn, state);
+        String templateMaterial = hasExplicitOutputs ? "" : templateMaterialName(templateIn, state);
         // 2) 输出侧候选前缀（3.41.0 **修正**）：
         // 旧实现用 templateOutputPrefix(templateOut, templateMaterial)，靠"模板输出槽的材料名 == 模板输入的材料名"
         // 来选前缀；而 GT 板材同时注册 plateIron 与 plateAnyIron，解析出的材料名可能是 AnyIron ⇒ 判等失败 ⇒
@@ -240,8 +260,8 @@ public final class SmartWildcardExpander {
                 break;
             }
         }
-        collectOutputPrefixCandidates(templateOut, templateMaterial, outPrefixCandidates);
-        if (outPrefixCandidates.isEmpty()) {
+        if (!hasExplicitOutputs) collectOutputPrefixCandidates(templateOut, templateMaterial, outPrefixCandidates);
+        if (!hasExplicitOutputs && outPrefixCandidates.isEmpty()) {
             logNoOutputPrefixOnce(state, templateOut, templateMaterial);
         }
         logExpandContextOnce(
@@ -262,41 +282,101 @@ public final class SmartWildcardExpander {
                 truncated = true;
                 break;
             }
-            ItemStack inStack = firstOreStack(inputPrefix + material);
-            if (inStack == null) {
-                skipped++;
-                continue;
-            }
-            // 输出：在候选前缀里挑第一个"前缀+材料"真实存在的矿辞（plate + Copper ⇒ plateCopper）
-            ItemStack outStack = null;
-            String chosenPrefix = null;
-            for (String candidatePrefix : outPrefixCandidates) {
-                ItemStack candidate = firstOreStack(candidatePrefix + material);
-                if (candidate != null) {
-                    chosenPrefix = candidatePrefix;
-                    outStack = candidate;
+            Map<Integer, ItemStack> resolvedInputs = new LinkedHashMap<>();
+            Map<Integer, ItemStack> resolvedOutputs = new LinkedHashMap<>();
+            List<String> tokens = new ArrayList<>();
+            tokens.add(material);
+            boolean valid = true;
+            for (Map.Entry<Integer, Map<String, String>> entry : ruleOreNames.entrySet()) {
+                String oreName = entry.getValue().get(material);
+                ItemStack stack = oreName == null ? null : firstOreStack(oreName);
+                if (stack == null) {
+                    valid = false;
                     break;
                 }
+                resolvedInputs.put(entry.getKey(), stack);
+                tokens.add(oreName);
+                tokens.add(displayNameOf(stack));
             }
-            if (outStack == null) {
+            if (!valid) {
                 skipped++;
                 continue;
             }
-            List<String> tokens = candidateTokens(material, inputPrefix, chosenPrefix, inStack, outStack);
+
+            // 显式输出与输入规则按模板行号绑定；不能把第一行的物品写到所有槽，也不能在缺失时退回模板材料。
+            String chosenPrefix = null;
+            ItemStack previewOutput = null;
+            if (hasExplicitOutputs) {
+                for (SmartWildcardState.Rule rule : state.rulesView()) {
+                    if (rule == null || rule.matcher == null || rule.matcher.isEmpty()) continue;
+                    String matcher = rule.outMatcher;
+                    boolean specified = matcher != null && !matcher.isEmpty();
+                    if (!specified && rule.outAmount <= 0) continue;
+                    NBTTagCompound slot = templateOut.getCompoundTagAt(rule.slot);
+                    ItemStack original = ItemStack.loadItemStackFromNBT(slot);
+                    if (specified) {
+                        String want = hasWildcard(matcher) ? matcherLiteralPrefix(matcher) + material : matcher;
+                        String actual = oreNamesByCase.get(want.toLowerCase(java.util.Locale.ROOT));
+                        if (actual == null || !SmartWildcardState.matches(matcher, actual)) {
+                            valid = false;
+                            break;
+                        }
+                        ItemStack stack = firstOreStack(actual);
+                        if (stack == null) {
+                            valid = false;
+                            break;
+                        }
+                        resolvedOutputs.put(rule.slot, stack);
+                        tokens.add(actual);
+                        tokens.add(displayNameOf(stack));
+                        if (previewOutput == null) {
+                            previewOutput = stack;
+                            chosenPrefix = matcherLiteralPrefix(matcher);
+                        }
+                    } else {
+                        // 只修改数量且没有指定输出匹配规则：保留模板物品。
+                        if (original == null) {
+                            valid = false;
+                            break;
+                        }
+                        resolvedOutputs.put(rule.slot, original);
+                        tokens.add(displayNameOf(original));
+                        if (previewOutput == null) previewOutput = original;
+                    }
+                }
+            } else {
+                // 旧的隐式单输出行为保留，但必须找到能实际替换的模板槽。
+                outer:
+                for (String candidatePrefix : outPrefixCandidates) {
+                    String oreName = oreNamesByCase.get((candidatePrefix + material).toLowerCase(java.util.Locale.ROOT));
+                    ItemStack candidate = oreName == null ? null : firstOreStack(oreName);
+                    if (candidate == null) continue;
+                    for (int i = 0; i < templateOut.tagCount(); i++) {
+                        ItemStack original = ItemStack.loadItemStackFromNBT(templateOut.getCompoundTagAt(i));
+                        if (!matchesOutputPrefix(original, candidatePrefix)) continue;
+                        resolvedOutputs.put(i, candidate);
+                        chosenPrefix = candidatePrefix;
+                        previewOutput = candidate;
+                        tokens.add(oreName);
+                        tokens.add(displayNameOf(candidate));
+                        break outer;
+                    }
+                }
+            }
+            if (!valid || resolvedOutputs.isEmpty()) {
+                if (!hasExplicitOutputs && resolvedOutputs.isEmpty()) logOutputSlotMissOnce(material, chosenPrefix, templateOut);
+                skipped++;
+                continue;
+            }
             if (!state.acceptsCandidate(tokens)) continue;
 
-            ItemStack concrete = buildConcretePattern(
-                wildcard,
-                templateIn,
-                templateOut,
-                state,
-                material,
-                chosenPrefix,
-                inStack,
-                outStack);
+            ItemStack concrete = buildConcretePattern(wildcard, templateIn, templateOut, state, material,
+                resolvedInputs, resolvedOutputs);
             if (concrete != null) {
                 out.add(concrete);
-                logSampleOnce(material, chosenPrefix, inStack, outStack, concrete);
+                logSampleOnce(material, chosenPrefix, resolvedInputs.values().iterator().next(), previewOutput, concrete);
+            } else {
+                skipped++;
             }
         }
         return new Result(out, materials.size(), skipped, truncated, null);
@@ -487,83 +567,80 @@ public final class SmartWildcardExpander {
      * 关键点：**剥掉本模组规则子树**，否则宿主重建索引时会再次展开（无限放大）。
      */
     private static ItemStack buildConcretePattern(ItemStack wildcard, NBTTagList templateIn, NBTTagList templateOut,
-        SmartWildcardState state, String material, String outputPrefix, ItemStack inStack, ItemStack outStack) {
+        SmartWildcardState state, String material, Map<Integer, ItemStack> resolvedInputs,
+        Map<Integer, ItemStack> resolvedOutputs) {
         try {
             ItemStack concrete = wildcard.copy();
             concrete.stackSize = 1;
             NBTTagCompound tag = concrete.getTagCompound();
             if (tag == null) return null;
             tag.removeTag(SmartWildcardState.KEY_ROOT);
-            // 3.43.0 **根因 L 修复（核心一行）**：具体样板必须抹掉"原版 WildcardPattern 模组"的标记键。
-            // 原因：原版 `ItemEncodedPatternMixin` 注入 `ItemEncodedPattern.getPatternForItem` HEAD，
-            // 判据是 `tag.getBoolean("WildcardPattern")`；命中就 cir.setReturnValue(<轻量预览 details>)，
-            // 那个 details 的输出恒为**模板的代表输出**（铁板）⇒ 我们展开出的几百张具体样板在 AE 眼里
-            // 全塌成一张（实测 `输出种类=1`、AE 只认铁板）。克隆时整份 NBT 被复制，所以必须显式抹掉。
             com.wztwzt.ae2_qof.wildport.crafting.WildcardPatternGenerator.clearWildcardMarker(concrete);
 
             NBTTagList newIn = new NBTTagList();
             for (int i = 0; i < templateIn.tagCount(); i++) {
-                NBTTagCompound slot = (NBTTagCompound) templateIn.getCompoundTagAt(i)
-                    .copy();
+                NBTTagCompound slot = (NBTTagCompound) templateIn.getCompoundTagAt(i).copy();
                 SmartWildcardState.Rule rule = ruleForSlot(state, i);
-                // 精确匹配的规则不替换该槽（理由见 doExpand 第 1) 步的注释）
-                boolean exactRule = rule != null && !hasWildcard(rule.matcher);
-                long amount = rule == null ? readAmount(slot) : Math.max(1L, rule.amount);
-                ItemStack stack = (rule == null || exactRule) ? ItemStack.loadItemStackFromNBT(slot) : inStack.copy();
-                if (stack == null) continue;
-                stack.stackSize = (int) Math.min(Integer.MAX_VALUE, amount);
-                NBTTagCompound slotTag = new NBTTagCompound();
-                stack.writeToNBT(slotTag);
-                // AE2 对“数量 0”的历史语义是 Cnt 字段，这里同时写 Count/Cnt（参考实现踩过的坑）
-                slotTag.setInteger("Count", stack.stackSize);
-                slotTag.setLong("Cnt", stack.stackSize);
-                newIn.appendTag(slotTag);
+                if (rule == null) {
+                    // AE2 processing inputs can have empty slots, custom fields and quantities in Count/Cnt.
+                    newIn.appendTag(slot);
+                    continue;
+                }
+                ItemStack stack = hasWildcard(rule.matcher) ? resolvedInputs.get(i) : ItemStack.loadItemStackFromNBT(slot);
+                if (stack == null) return null;
+                if (hasWildcard(rule.matcher)) slot = writeSlot(stack, rule.amount);
+                else writeAmount(slot, rule.amount);
+                newIn.appendTag(slot);
             }
             tag.setTag("in", newIn);
 
-            if (outStack != null) {
-                NBTTagList newOut = new NBTTagList();
-                boolean replaced = false;
-                for (int i = 0; i < templateOut.tagCount(); i++) {
-                    NBTTagCompound slot = (NBTTagCompound) templateOut.getCompoundTagAt(i)
-                        .copy();
-                    ItemStack stack = ItemStack.loadItemStackFromNBT(slot);
-                    if (stack == null) continue;
-                    // 3.40.0 **修正（致命一行）**：只替换"矿辞前缀 == 本规则输出前缀（如 plate）"的那一个输出槽。
-                    // 旧实现写的是 `info.material.equals(material)` —— 拿**候选材料**去比**模板输出的材料名**，
-                    // 而模板输出的材料名恒为模板自己那个（例如 Iron）⇒ **只有候选材料恰好是 Iron 时才替换**，
-                    // 其余几百张具体样板全部原样保留模板输出（铁板）。
-                    // 诊断实证（3.39.0-diag）：三族一律 `输出种类=1 样本=[铁板, 铁板, 铁板]`，
-                    // 于是 AE 里永远只有铁板可合成；GT 那台"能下单但不合成"也是同一根因
-                    // （AE 计划里的材料与真正推入机器的材料对不上）。
-                    OrePrefixInfo info = oreInfo(stack);
-                    if (!replaced && outputPrefix != null
-                        && !outputPrefix.isEmpty()
-                        && matchesOutputPrefix(stack, outputPrefix)) {
-                        stack = outStack.copy();
-                        stack.stackSize = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, readAmount(slot)));
-                        replaced = true;
+            NBTTagList newOut = new NBTTagList();
+            for (int i = 0; i < templateOut.tagCount(); i++) {
+                NBTTagCompound slot = (NBTTagCompound) templateOut.getCompoundTagAt(i).copy();
+                if (resolvedOutputs.containsKey(i)) {
+                    SmartWildcardState.Rule rule = ruleForSlot(state, i);
+                    long amount = rule != null && rule.outAmount > 0 ? rule.outAmount : readAmount(slot);
+                    ItemStack replacement = resolvedOutputs.get(i);
+                    if (replacement == null || amount <= 0 || amount > Integer.MAX_VALUE) return null;
+                    ItemStack original = ItemStack.loadItemStackFromNBT(slot);
+                    if (original != null && original.getItem() == replacement.getItem()
+                        && original.getItemDamage() == replacement.getItemDamage()
+                        && ItemStack.areItemStackTagsEqual(original, replacement)) {
+                        writeAmount(slot, amount);
+                    } else {
+                        slot = writeSlot(replacement, amount);
                     }
-                    NBTTagCompound slotTag = new NBTTagCompound();
-                    stack.writeToNBT(slotTag);
-                    slotTag.setInteger("Count", stack.stackSize);
-                    slotTag.setLong("Cnt", stack.stackSize);
-                    newOut.appendTag(slotTag);
+                } else {
+                    SmartWildcardState.Rule rule = ruleForSlot(state, i);
+                    if (rule != null && rule.outAmount > 0) {
+                        if (ItemStack.loadItemStackFromNBT(slot) == null) return null;
+                        writeAmount(slot, rule.outAmount);
+                    }
                 }
-                if (!replaced) {
-                    // 不许静默：替换槽没命中时必须能看出来（每张样板只记一次）
-                    logOutputSlotMissOnce(material, outputPrefix, templateOut);
-                }
-                if (newOut.tagCount() > 0) tag.setTag("out", newOut);
+                newOut.appendTag(slot);
             }
-
+            tag.setTag("out", newOut);
             tag.setBoolean("crafting", false);
             tag.setInteger("ae2qolGenerated", 1);
             return concrete;
         } catch (Throwable t) {
-            MyMod.LOG.warn("[AE2QoL] 智能通配样板实例化失败：material=" + material, t);
+            MyMod.LOG.warn("[AE2QoL] Failed to build wildcard pattern: material=" + material, t);
             return null;
         }
+    }
+
+    private static NBTTagCompound writeSlot(ItemStack item, long amount) {
+        ItemStack stack = item.copy();
+        stack.stackSize = Math.toIntExact(amount);
+        NBTTagCompound slot = new NBTTagCompound();
+        stack.writeToNBT(slot);
+        writeAmount(slot, amount);
+        return slot;
+    }
+
+    private static void writeAmount(NBTTagCompound slot, long amount) {
+        slot.setInteger("Count", Math.toIntExact(amount));
+        slot.setLong("Cnt", amount);
     }
 
     /**
@@ -625,9 +702,9 @@ public final class SmartWildcardExpander {
     }
 
     private static long readAmount(NBTTagCompound slot) {
-        if (slot.hasKey("Cnt")) return Math.max(1L, slot.getLong("Cnt"));
-        if (slot.hasKey("Count")) return Math.max(1L, slot.getInteger("Count"));
-        return 1L;
+        // AE2 1104 PatternHelper first reads integer Count, falling back to Cnt only when zero.
+        long count = slot.getInteger("Count");
+        return count != 0 ? count : slot.getLong("Cnt");
     }
 
     /** 输入侧模板材料名（由第一条规则的槽位对应的模板输入矿辞推出；拿不到返回 ""）。 */
@@ -706,27 +783,6 @@ public final class SmartWildcardExpander {
             MyMod.LOG.warn("[AE2QoL] 推导输出侧显示前缀失败（输出行留空）", t);
             return null;
         }
-    }
-
-    private static List<String> candidateTokens(String material, String inputPrefix, String outputPrefix,
-        ItemStack inStack, ItemStack outStack) {
-        List<String> tokens = new ArrayList<>(6);
-        tokens.add(material);
-        tokens.add(inputPrefix + material);
-        if (outputPrefix != null && !outputPrefix.isEmpty()) tokens.add(outputPrefix + material);
-        if (inStack != null && inStack.getItem() != null) {
-            tokens.add(
-                String.valueOf(
-                    inStack.getItem()
-                        .getItemStackDisplayName(inStack)));
-        }
-        if (outStack != null && outStack.getItem() != null) {
-            tokens.add(
-                String.valueOf(
-                    outStack.getItem()
-                        .getItemStackDisplayName(outStack)));
-        }
-        return tokens;
     }
 
     /** 取某矿辞的首个候选物品（优先 gregtech，其次原样首个），数量归一为 1。 */
@@ -920,7 +976,7 @@ public final class SmartWildcardExpander {
 
     private static String buildCacheKey(ItemStack wildcard, int cap) {
         NBTTagCompound tag = wildcard.getTagCompound();
-        return cap + "|" + (tag == null ? "null" : tag.toString());
+        return cap + "|" + net.minecraft.item.Item.getIdFromItem(wildcard.getItem()) + "|" + wildcard.getItemDamage() + "|" + (tag == null ? "null" : tag.toString());
     }
 
     private static void logOnce(String key, Result result, int cap) {

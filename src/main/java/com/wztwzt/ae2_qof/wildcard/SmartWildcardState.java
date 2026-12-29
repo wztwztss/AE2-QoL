@@ -99,7 +99,9 @@ public final class SmartWildcardState {
         }
 
         public Rule copy() {
-            return new Rule(slot, oreDictMode, matcher, amount, outMatcher, outOreDictMode, outAmount);
+            Rule copy = new Rule(slot, oreDictMode, matcher, amount, outMatcher, outOreDictMode, outAmount);
+            copy.excludes.addAll(excludes);
+            return copy;
         }
 
         NBTTagCompound write() {

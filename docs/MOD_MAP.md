@@ -1,3 +1,7 @@
+## fix36 智能通配符
+
+SmartWildcardExpander 对每条输入规则分别保存材料 -> 矿词，交集后解析各槽；显式输出按对应模板行解析矿词和数量。保留隐式单输出行为、固定槽/副产物及空槽原 NBT；缓存隔离可变 ItemStack 并纳入物品身份。SmartWildcardState.Rule.copy 保留独立 excludes。测试入口 tools/wildcard-audit/run.ps1；基线失败、修复和实测范围详见 docs/SMART_WILDCARD_FIX36.md。
+
 ## fix35 无线 AE
 
 WirelessData 是运行时频道登记，WirelessWorldData 是持久化频道/绑定，WirelessBlockLinkManager 维护直连块，WirelessLinkManager 维护收发器周期连接。无线破坏事件按精确位置移除，生命周期解绑须核对 Tile 身份，显式删除频道同时清理持久化，暂停保留绑定。GUI WirelessActionPacket 校验当前容器并按目标高亮状态执行。回归入口 tools/wireless-audit/run.ps1；验证与未覆盖范围见 docs/WIRELESS_FIX35.md。
