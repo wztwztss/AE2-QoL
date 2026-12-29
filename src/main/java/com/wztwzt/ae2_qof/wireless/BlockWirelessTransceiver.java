@@ -77,14 +77,11 @@ public class BlockWirelessTransceiver extends Block {
     @Override
     public void breakBlock(World world, int x, int y, int z, net.minecraft.block.Block block, int meta) {
         TileEntity te = world.getTileEntity(x, y, z);
-        if (te instanceof TileWirelessTransceiver) {
-            TileWirelessTransceiver twt = (TileWirelessTransceiver) te;
+        if (!world.isRemote && te instanceof TileWirelessTransceiver twt) {
             twt.destroyWirelessConnection();
-            twt.removeAllBlockLinks();
             String freq = twt.getFrequency();
             if (twt.isMode() && freq != null && !freq.isEmpty()) {
-                WirelessData.instance()
-                    .unregister(freq, world);
+                WirelessData.instance().removeChannelForSender(freq, twt, world);
             }
         }
         super.breakBlock(world, x, y, z, block, meta);

@@ -28,13 +28,33 @@ public class WirelessData {
     }
 
     public void register(String freq, TileWirelessTransceiver te) {
-        if (freq == null || freq.isEmpty()) return;
+        tryRegister(freq, te);
+    }
+
+    /** 与现有改频鉴权一致：不允许直接覆盖属于其他玩家的活跃发信器。 */
+    public boolean tryRegister(String freq, TileWirelessTransceiver te) {
+        if (freq == null || freq.isEmpty() || te == null) return false;
+        TileWirelessTransceiver current = senderMap.get(freq);
+        if (current != null && current != te && current.isMode() && !current.isInvalid() && current.getGridNode(null) != null
+            && (current.getOwnerUUID() == null || !current.getOwnerUUID().equals(te.getOwnerUUID()))) {
+            return false;
+        }
         senderMap.put(freq, te);
         World world = te.getWorldObj();
-        if (world != null && !world.isRemote) {
-            WirelessWorldData.get(world)
-                .addChannel(freq);
-        }
+        if (world != null && !world.isRemote) WirelessWorldData.get(world).addChannel(freq);
+        return true;
+    }
+
+    /** 生命周期注销只影响确实属于该 Tile 的登记，不删除持久化频道或链接。 */
+    public boolean unregisterSender(String freq, TileWirelessTransceiver sender) {
+        return freq != null && sender != null && senderMap.remove(freq, sender);
+    }
+
+    /** 实际拆除或安全断开时，旧/重复发信器不能删除当前登记的其他发信器。 */
+    public boolean removeChannelForSender(String freq, TileWirelessTransceiver sender, World world) {
+        if (freq == null || senderMap.get(freq) != sender || sender == null) return false;
+        unregister(freq, world);
+        return true;
     }
 
     public void unregister(String freq) {
@@ -49,8 +69,9 @@ public class WirelessData {
         if (freq == null || freq.isEmpty()) return;
         senderMap.remove(freq);
         if (world != null && !world.isRemote) {
-            WirelessWorldData.get(world)
-                .removeChannel(freq);
+            WirelessWorldData data = WirelessWorldData.get(world);
+            data.removeChannel(freq);
+            data.removeBlockLinksForFrequency(freq);
         }
         WirelessBlockLinkManager.instance()
             .unregister(freq);

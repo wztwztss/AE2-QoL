@@ -137,13 +137,22 @@ public class WirelessBlockLinkManager {
         }
     }
 
+    // 频道名可以包含冒号，连接键末尾固定为 dim:x:y:z，不能直接用字符串前缀匹配。
+    static boolean belongsToFrequency(String connectionKey, String frequency) {
+        int boundary = connectionKey.length();
+        for (int i = 0; i < 4; i++) {
+            boundary = connectionKey.lastIndexOf(':', boundary - 1);
+            if (boundary < 0) return false;
+        }
+        return connectionKey.substring(0, boundary).equals(frequency);
+    }
+
     private void disconnectAll(String freq) {
         Iterator<Map.Entry<String, IGridConnection>> it = activeConnections.entrySet()
             .iterator();
         while (it.hasNext()) {
             Map.Entry<String, IGridConnection> entry = it.next();
-            if (entry.getKey()
-                .startsWith(freq + ":")) {
+            if (belongsToFrequency(entry.getKey(), freq)) {
                 try {
                     entry.getValue()
                         .destroy();
@@ -172,7 +181,7 @@ public class WirelessBlockLinkManager {
 
             TileWirelessTransceiver sender = WirelessData.instance()
                 .getSender(freq);
-            if (sender == null || sender.isInvalid()) {
+            if (sender == null || sender.isInvalid() || !sender.isMode() || sender.isPaused()) {
                 disconnectAll(freq);
                 continue;
             }
@@ -199,6 +208,8 @@ public class WirelessBlockLinkManager {
                 TileEntity te = targetWorld.getTileEntity(data.x, data.y, data.z);
                 if (te == null || te.isInvalid()) {
                     disconnect(connKey);
+                    com.wztwzt.ae2_qof.wireless.WirelessWorldData.get(targetWorld)
+                        .removeBlockLink(freq, data.getPositionKey());
                     linkIt.remove();
                     continue;
                 }

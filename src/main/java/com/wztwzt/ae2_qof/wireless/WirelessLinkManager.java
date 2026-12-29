@@ -39,7 +39,7 @@ public class WirelessLinkManager {
             // (e.g. stale entry left behind after a chunk unload).
             TileWirelessTransceiver current = WirelessData.instance()
                 .getSender(freq);
-            if (current == null || current == te || current.isInvalid() || current.getGridNode(null) == null) {
+            if (current == null || current == te || !current.isMode() || current.isInvalid() || current.getGridNode(null) == null) {
                 WirelessData.instance()
                     .register(freq, te);
             }
@@ -47,7 +47,8 @@ public class WirelessLinkManager {
             // Receiver: look up sender and maintain connection
             TileWirelessTransceiver sender = WirelessData.instance()
                 .getSender(freq);
-            if (sender != null && sender != te && !sender.isInvalid() && sender.getGridNode(null) != null) {
+            if (sender != null && sender != te && sender.isMode() && !sender.isPaused() && !sender.isInvalid()
+                && sender.getGridNode(null) != null) {
                 String senderPos = sender.getWorldObj().provider.dimensionId + ":"
                     + sender.xCoord
                     + ":"

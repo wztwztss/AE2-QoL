@@ -105,6 +105,10 @@ public class ItemWirelessConnector extends Item {
 
         if (te instanceof TileWirelessTransceiver) {
             TileWirelessTransceiver twt = (TileWirelessTransceiver) te;
+            WirelessData.instance().unregisterSender(twt.getFrequency(), twt);
+            twt.destroyWirelessConnection();
+            twt.setOriginalSenderPos("");
+            twt.setPaused(false);
             twt.setFrequency(boundFreq);
             twt.setMode(false);
             twt.savePlacer(player.getUniqueID());

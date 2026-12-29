@@ -220,8 +220,9 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
         destroyWirelessConnection();
         if (mode && frequency != null && !frequency.isEmpty()) {
             WirelessData.instance()
-                .unregister(frequency, worldObj);
+                .removeChannelForSender(frequency, this, worldObj);
         }
+        setPaused(true);
         setConnected(false);
     }
 
@@ -260,7 +261,7 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
             destroyWirelessConnection();
             if (mode && frequency != null && !frequency.isEmpty()) {
                 WirelessData.instance()
-                    .unregister(frequency, worldObj);
+                    .unregisterSender(frequency, this);
             }
             if (gridNode != null) {
                 gridNode.destroy();
@@ -275,6 +276,9 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     public void onChunkUnload() {
         if (!worldObj.isRemote) {
             destroyWirelessConnection();
+            if (mode && frequency != null && !frequency.isEmpty()) {
+                WirelessData.instance().unregisterSender(frequency, this);
+            }
             if (gridNode != null) {
                 gridNode.destroy();
                 gridNode = null;
@@ -285,7 +289,8 @@ public class TileWirelessTransceiver extends TileEntity implements IGridHost, IA
     }
 
     public void removeAllBlockLinks() {
-        if (!worldObj.isRemote && mode && frequency != null && !frequency.isEmpty()) {
+        if (!worldObj.isRemote && mode && frequency != null && !frequency.isEmpty()
+            && WirelessData.instance().getSender(frequency) == this) {
             WirelessBlockLinkManager.instance()
                 .unregister(frequency);
         }

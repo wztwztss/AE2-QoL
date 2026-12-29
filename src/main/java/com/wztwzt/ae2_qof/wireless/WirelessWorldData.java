@@ -118,6 +118,13 @@ public class WirelessWorldData extends WorldSavedData {
         }
     }
 
+    /** 显式删除频道时，整个频道的持久化链接必须与内存登记表同步移除。 */
+    public void removeBlockLinksForFrequency(String frequency) {
+        if (frequency != null && blockLinks.removeIf(link -> frequency.equals(link.frequency))) {
+            markDirty();
+        }
+    }
+
     public void removeBlockLink(String frequency, String positionKey) {
         if (frequency == null || positionKey == null) return;
         for (int i = blockLinks.size() - 1; i >= 0; i--) {

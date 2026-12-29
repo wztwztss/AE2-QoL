@@ -10,7 +10,6 @@ import net.minecraft.util.EnumChatFormatting;
 import com.wztwzt.ae2_qof.MyMod;
 import com.wztwzt.ae2_qof.wireless.TileWirelessTransceiver;
 import com.wztwzt.ae2_qof.wireless.WirelessData;
-import com.wztwzt.ae2_qof.wireless.WirelessWorldData;
 import com.wztwzt.ae2_qof.wireless.gui.ContainerWireless;
 import com.wztwzt.ae2_qof.wireless.link.WirelessBlockLinkData;
 import com.wztwzt.ae2_qof.wireless.link.WirelessBlockLinkManager;
@@ -123,7 +122,7 @@ public class WirelessActionPacket implements IMessage {
                 if (!(te instanceof TileWirelessTransceiver twt)) return;
 
                 // 权限校验：仅允许操作玩家自己当前打开 GUI 的收发器，防止对任意坐标 Tile 发动作
-                if (!(player.openContainer instanceof ContainerWireless cw) || cw.tile != twt) {
+                if (!(player.openContainer instanceof ContainerWireless cw) || cw.tile != twt || !cw.canInteractWith(player)) {
                     return;
                 }
 
@@ -212,17 +211,12 @@ public class WirelessActionPacket implements IMessage {
             TileWirelessTransceiver sender = WirelessData.instance()
                 .getSender(freqToRemove);
             if (sender != null) {
-                WirelessData.instance()
-                    .unregister(freqToRemove, sender.getWorldObj());
                 sender.destroyWirelessConnection();
                 sender.setFrequency("");
                 sender.setMode(false);
                 sender.setConnected(false);
             }
-            WirelessWorldData.get(twt.getWorldObj())
-                .removeChannel(freqToRemove);
-            WirelessBlockLinkManager.instance()
-                .unregister(freqToRemove);
+            WirelessData.instance().unregister(freqToRemove, twt.getWorldObj());
 
             if (twt.getFrequency() != null && twt.getFrequency()
                 .equals(freqToRemove)) {
@@ -277,17 +271,18 @@ public class WirelessActionPacket implements IMessage {
 
             if (newMode && !twt.isMode()) {
                 // Switching to sender: register, clear originalSenderPos
-                twt.setOriginalSenderPos("");
-                if (freq != null && !freq.isEmpty()) {
-                    WirelessData.instance()
-                        .register(freq, twt);
+                if (freq != null && !freq.isEmpty() && !WirelessData.instance().tryRegister(freq, twt)) {
+                    player.addChatMessage(new ChatComponentText(
+                        EnumChatFormatting.RED + "该频道已有其他玩家的发信器，无法切换为发送端"));
+                    return;
                 }
+                twt.setOriginalSenderPos("");
                 twt.setPaused(false);
             } else if (!newMode && twt.isMode()) {
                 // Switching to receiver: unregister, store sender position, destroy connection
                 if (freq != null && !freq.isEmpty()) {
                     WirelessData.instance()
-                        .unregister(freq, twt.getWorldObj());
+                        .removeChannelForSender(freq, twt, twt.getWorldObj());
                     TileWirelessTransceiver sender = WirelessData.instance()
                         .getSender(freq);
                     if (sender != null && !sender.isInvalid()) {
@@ -332,7 +327,7 @@ public class WirelessActionPacket implements IMessage {
 
             if (twt.isMode() && oldFreq != null && !oldFreq.isEmpty()) {
                 WirelessData.instance()
-                    .unregister(oldFreq);
+                    .unregisterSender(oldFreq, twt);
             }
 
             twt.destroyWirelessConnection();
@@ -363,8 +358,8 @@ public class WirelessActionPacket implements IMessage {
             }
             // 目标状态由包参数携带（客户端发送时取反本地状态）：
             // 服务端 JVM 读不到客户端静态字段 ClientState.highlightEnabled，专用服上恒 false 导致只能开不能关（#47）
-            boolean currentlyEnabled = msg.modeValue;
-            if (currentlyEnabled) {
+            boolean enable = msg.modeValue;
+            if (!enable) {
                 ModNetwork.CHANNEL.sendTo(new WirelessHighlightPacket(new java.util.ArrayList<int[]>(), false), player);
             } else {
                 java.util.List<com.wztwzt.ae2_qof.wireless.link.WirelessBlockLinkData> links = com.wztwzt.ae2_qof.wireless.link.WirelessBlockLinkManager

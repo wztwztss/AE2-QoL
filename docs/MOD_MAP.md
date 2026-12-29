@@ -1,3 +1,7 @@
+## fix35 无线 AE
+
+WirelessData 是运行时频道登记，WirelessWorldData 是持久化频道/绑定，WirelessBlockLinkManager 维护直连块，WirelessLinkManager 维护收发器周期连接。无线破坏事件按精确位置移除，生命周期解绑须核对 Tile 身份，显式删除频道同时清理持久化，暂停保留绑定。GUI WirelessActionPacket 校验当前容器并按目标高亮状态执行。回归入口 tools/wireless-audit/run.ps1；验证与未覆盖范围见 docs/WIRELESS_FIX35.md。
+
 # MOD_MAP 代码映射表
 > AE2‑QoL‑1.7.10‑GTNH
 > 记录功能与源码、Mixin文件的对应关系，方便快速定位代码。
