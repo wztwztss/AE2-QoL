@@ -10,7 +10,7 @@ An AE2 quality-of-life mod for **Minecraft 1.7.10 / GT New Horizons**: NEI patte
 > Client-only installs will show the GUIs but the features will not work; server-only installs leave clients without them.
 > (If a Modrinth page marks this mod as client-only, that metadata is wrong — this note is authoritative.)
 
-**Author: wztwzt · Current source version: 4.5.0-fix43 · Reference pack: GTNH 2.9.0 stable**
+**Author: wztwzt · Current source version: 4.5.0-fix44 · Reference pack: GTNH 2.9.0 stable**
 
 > **4.2.0 is the full GTNH 2.9.0 stable compatibility release.** The build baseline and dependency table
 > moved to the 2.9.0-series versions, and it fixes the 2.9.0 stable regression where the MK.III / MK.IV
@@ -18,7 +18,7 @@ An AE2 quality-of-life mod for **Minecraft 1.7.10 / GT New Horizons**: NEI patte
 > MK.III/IV pattern window on 2.9.0 stable.**
 
 
-> **Development branch testing**　The fix40–fix43 audit covers independent receiver disconnects, physical AE connections after reload, adaptive-grid debits at negative frequencies, and the merged terminal on AE2 1104. See the [Windows test record](docs/GTNH_WINDOWS_LIVE_FIX40.md) for individual results.
+> **Development branch testing**　The fix40–fix44 audit covers independent receiver disconnects, physical AE connections after reload, adaptive-grid debits at negative frequencies, the merged terminal, and a real GT macerator batch on a stock GTNH 2.9.0 dedicated server. See the [Windows test record](docs/GTNH_WINDOWS_LIVE_FIX40.md) for individual results.
 
 ## Installation and upgrades
 

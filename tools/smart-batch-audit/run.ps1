@@ -26,5 +26,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Regression compilation failed' }
     & (Join-Path $JavaHome 'bin/java.exe') -cp ('.;' + $classpath) SmartBatchRegression
     if ($LASTEXITCODE -ne 0) { throw 'Regression failed' }
+    $ph = Join-Path $root 'libs/programmablehatches-0.3.0p1.jar'
+    & (Join-Path $JavaHome 'bin/java.exe') -cp ('.;' + $classpath + ';' + $ph) SmartBatchRegression --with-ph
+    if ($LASTEXITCODE -ne 0) { throw 'PH regression failed' }
     Write-Output "Regression artifacts: $out"
 } finally { Pop-Location }

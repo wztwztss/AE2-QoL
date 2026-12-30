@@ -29,6 +29,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.wztwzt.ae2_qof.Config;
 import com.wztwzt.ae2_qof.MyMod;
 import com.wztwzt.ae2_qof.api.ISmartDoublingMedium;
+import com.wztwzt.ae2_qof.compat.ProgrammableHatchesBatchBridge;
 import com.wztwzt.ae2_qof.compat.TenkeiTechIntegration;
 import com.wztwzt.ae2_qof.compat.TenkeiTechNativeBatchBridge;
 import com.wztwzt.ae2_qof.network.CraftingCompletePacket;
@@ -70,7 +71,6 @@ import appeng.util.inv.MEInventoryCrafting;
 import appeng.util.item.AEItemStack;
 import cpw.mods.fml.common.FMLCommonHandler;
 import gregtech.api.interfaces.metatileentity.IMetaTileEntity;
-import reobf.proghatches.gt.metatileentity.util.IMultiplePatternPushable;
 
 /**
  * 合成完成通知 + 智能倍增（Smart Doubling）。
@@ -759,7 +759,7 @@ public abstract class MixinCraftingCPUCluster {
                             effectiveN = 1;
                         }
                         // PH 仓走 pushPatternMulti：配方缓冲只需 1×，轮数由该仓自行决定。
-                        useMulti = effectiveN > 1 && medium instanceof IMultiplePatternPushable;
+                        useMulti = effectiveN > 1 && ProgrammableHatchesBatchBridge.supports(medium);
                         // GT 路径需 int 范围内的 N× 缓冲；PH 走 long 范围的额外材料预留。
                         // 两者先钳制乘法范围；PH 不做这里的库存 SIMULATE，后续按实际预留量缩减轮数。
                         if (effectiveN > 1) {
@@ -951,8 +951,8 @@ public abstract class MixinCraftingCPUCluster {
                             effectiveN = 1;
                         } else {
                             effectiveN = maxtry + 1;
-                            final int[] result = ((IMultiplePatternPushable) medium)
-                                .pushPatternMulti(details, craftingInventory, effectiveN);
+                            final int[] result = ProgrammableHatchesBatchBridge
+                                .pushPatternMulti(medium, details, craftingInventory, effectiveN);
                             final int accepted = SmartBatchMath.acceptedRounds(result, effectiveN);
                             // 归还差额：预提取量 - 实际消耗（accepted-1 轮）。
                             // 在取出量确定后精确计算归还量；非法接收轮数会暂停 CPU。

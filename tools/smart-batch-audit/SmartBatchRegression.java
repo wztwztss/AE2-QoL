@@ -1,10 +1,13 @@
+import java.io.InputStream;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import net.minecraft.inventory.InventoryCrafting;
 import appeng.api.networking.crafting.ICraftingMedium;
 import appeng.api.networking.crafting.ICraftingPatternDetails;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.me.cache.CraftingGridCache;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.wztwzt.ae2_qof.compat.ProgrammableHatchesBatchBridge;
 import com.wztwzt.ae2_qof.compat.TenkeiTechNativeBatchBridge;
 import com.wztwzt.ae2_qof.util.SmartBatchMath;
 
@@ -73,7 +76,20 @@ public class SmartBatchRegression {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        if (args.length > 0) {
+            checkPhMedium();
+            System.out.println("PH CHECKS PASSED: " + checks);
+            return;
+        }
+        String mixin = "/com/wztwzt/ae2_qof/mixin/ae/MixinCraftingCPUCluster.class";
+        try (InputStream classFile = SmartBatchRegression.class.getResourceAsStream(mixin)) {
+            if (classFile == null) throw new AssertionError("Missing crafting CPU mixin");
+            String bytecode = new String(classFile.readAllBytes(), StandardCharsets.ISO_8859_1);
+            eq(false, bytecode.contains("reobf/proghatches/gt/metatileentity/util/IMultiplePatternPushable"),
+                "the always-loaded crafting CPU does not directly link the optional PH interface");
+        }
+        eq(false, ProgrammableHatchesBatchBridge.supports(new Medium()), "GT medium on a server without PH");
         eq(4096, SmartBatchMath.limitRounds(Integer.MAX_VALUE, Long.MAX_VALUE, 4096), "configured push cap");
         eq(5, SmartBatchMath.limitRounds(99, 5, 4096), "remaining task cap");
         eq(1, SmartBatchMath.limitForAmount(4096, (long) Integer.MAX_VALUE + 1, Integer.MAX_VALUE),
@@ -132,5 +148,23 @@ public class SmartBatchRegression {
             "unverified factor safely unavailable before pushing");
         eq(0, missing.invokes, "missing factor never invokes native push");
         System.out.println("ALL CHECKS PASSED: " + checks);
+    }
+
+    private static void checkPhMedium() throws ClassNotFoundException {
+        Class<?> optionalType = Class.forName("reobf.proghatches.gt.metatileentity.util.IMultiplePatternPushable");
+        InventoryCrafting table = new InventoryCrafting(null, 1, 1);
+        int[] pushes = {0};
+        ICraftingMedium ph = (ICraftingMedium) Proxy.newProxyInstance(ICraftingMedium.class.getClassLoader(),
+            new Class<?>[]{ICraftingMedium.class, optionalType}, (obj, method, params) -> {
+                eq("pushPatternMulti", method.getName(), "PH bridge calls the multiple-push contract");
+                eq(table, params[1], "PH bridge preserves the single-round buffer");
+                eq(7, params[2], "PH bridge forwards the proposed rounds");
+                pushes[0]++;
+                return new int[]{3};
+            });
+        eq(false, ProgrammableHatchesBatchBridge.supports(new Medium()), "ordinary GT medium with PH installed");
+        eq(true, ProgrammableHatchesBatchBridge.supports(ph), "PH medium recognized by its optional interface");
+        eq(3, ProgrammableHatchesBatchBridge.pushPatternMulti(ph, null, table, 7)[0], "PH partial acceptance returned");
+        eq(1, pushes[0], "PH bridge pushes once");
     }
 }
