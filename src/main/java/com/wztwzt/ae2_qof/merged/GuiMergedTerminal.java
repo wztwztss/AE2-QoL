@@ -23,6 +23,7 @@ import com.wztwzt.ae2_qof.network.ModNetwork;
 import appeng.api.AEApi;
 import appeng.client.gui.implementations.GuiInterfaceTerminal;
 import appeng.client.gui.widgets.MEGuiTextField;
+import appeng.container.implementations.ContainerInterfaceTerminal;
 import appeng.container.slot.AppEngSlot;
 import appeng.container.slot.SlotRestrictedInput;
 import appeng.util.item.AEItemStack;
@@ -58,12 +59,24 @@ public class GuiMergedTerminal extends GuiInterfaceTerminal {
     private int lastMouseX;
     private int lastMouseY;
 
+    private ContainerInterfaceTerminal interfaceLayoutContainer;
+
     public GuiMergedTerminal(InventoryPlayer ip, com.wztwzt.ae2_qof.api.IMergedTerminalHost anchor) {
         super(new ContainerMergedTerminal(ip, anchor));
     }
 
     private ContainerMergedTerminal getMergedContainer() {
         return (ContainerMergedTerminal) this.inventorySlots;
+    }
+
+    public ContainerInterfaceTerminal getInterfaceLayoutContainer() {
+        if (interfaceLayoutContainer == null) {
+            // The inherited AE2 layout probes only the optional toolbox and upgrade panel.
+            // Its view has no items and is never installed as the player's open container.
+            interfaceLayoutContainer = new ContainerInterfaceTerminal(
+                new InventoryPlayer(mc.thePlayer), getMergedContainer().getAnchor());
+        }
+        return interfaceLayoutContainer;
     }
 
     public int getGuiLeft() {

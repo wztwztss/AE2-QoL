@@ -3,6 +3,7 @@
   "minVersion": "0.8",
   "package": "com.wztwzt.ae2_qof.mixin",
   "compatibilityLevel": "JAVA_8",
+  "mixinextras": { "minVersion": "0.5.0" },
   "refmap": "mixins.ae2_qof.refmap.json",
   "target": "@env(DEFAULT)",
   "mixins": [
@@ -50,6 +51,7 @@
     "nei.MixinGuiRecipe",
     "ae.MixinGuiCraftConfirm",
     "ae.MixinGuiInterface",
+    "ae.MixinGuiMergedTerminalLayout",
     "ae.MixinGuiSuperInterface",
     "ae.MixinGuiSuperDualInterface",
     "gt.MixinMTEHatchCraftingInputMEGui",
