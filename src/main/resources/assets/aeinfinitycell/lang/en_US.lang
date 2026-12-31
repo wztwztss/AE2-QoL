@@ -13,4 +13,5 @@ tooltip.aeinfinitycell.stats.items=Items
 tooltip.aeinfinitycell.stats.fluids=Fluids
 tooltip.aeinfinitycell.stats.essentia=Essentia
 tooltip.aeinfinitycell.stats.eu=EU
-tooltip.aeinfinitycell.stats.hint=Hold Ctrl for scientific notation | Press U in NEI to browse
+tooltip.aeinfinitycell.stats.hint=Hold Ctrl for scientific notation
+tooltip.aeinfinitycell.stats.hint.nei=Hold Ctrl for scientific notation | Press %s in NEI to browse

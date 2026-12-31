@@ -15,6 +15,8 @@ import net.minecraft.world.World;
 import cn.dancingsnow.aeinfinitycell.AEInfinityCell;
 import cn.dancingsnow.aeinfinitycell.storage.InfinityCellDataAccess;
 import cn.dancingsnow.aeinfinitycell.storage.InfinityCellRecord;
+import codechicken.nei.NEIClientConfig;
+import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import fox.spiteful.avaritia.render.IHaloRenderItem;
@@ -128,9 +130,13 @@ public final class ItemInfinityStorageCell extends Item implements IHaloRenderIt
                     + ": "
                     + v);
         }
-        tooltip.add(
-            net.minecraft.util.EnumChatFormatting.DARK_GRAY
-                + StatCollector.translateToLocal("tooltip.aeinfinitycell.stats.hint"));
+        String hint = StatCollector.translateToLocal("tooltip.aeinfinitycell.stats.hint");
+        String usageKey = "recipe.usage";
+        if (Loader.isModLoaded("NotEnoughItems") && NEIClientConfig.getKeyBinding(usageKey) != 0) {
+            hint = StatCollector.translateToLocalFormatted(
+                "tooltip.aeinfinitycell.stats.hint.nei", NEIClientConfig.getKeyName(usageKey));
+        }
+        tooltip.add(net.minecraft.util.EnumChatFormatting.DARK_GRAY + hint);
     }
 
     @SideOnly(Side.CLIENT)

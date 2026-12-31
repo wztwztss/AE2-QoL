@@ -1,11 +1,14 @@
 package cn.dancingsnow.aeinfinitycell.storage;
 
 import java.io.File;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.charset.StandardCharsets;
+import java.util.Properties;
 import java.util.UUID;
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
@@ -249,6 +252,21 @@ public class InfinityStorageRegression {
         ok(true, "320 concurrent UID reads see complete values");
     }
 
+    private static void verifyUsageHintTranslations() throws Exception {
+        String hint = "tooltip.aeinfinitycell.stats.hint";
+        for (String locale : new String[]{"en_US", "zh_CN"}) {
+            Properties lang = new Properties();
+            String resource = "/assets/aeinfinitycell/lang/" + locale + ".lang";
+            try (InputStream stream = InfinityStorageRegression.class.getResourceAsStream(resource)) {
+                if (stream == null) throw new AssertionError("Missing " + resource);
+                lang.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
+            }
+            ok(!lang.getProperty(hint).matches(".*\\bU\\b.*"), locale + " fallback does not advertise an unbound key");
+            String configured = lang.getProperty(hint + ".nei", "");
+            ok(String.format(configured, "Numpad7").contains("Numpad7"), locale + " hint accepts custom key names");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path root = Paths.get(args[0]);
         if ("locked".equals(args[1])) {
@@ -259,6 +277,7 @@ public class InfinityStorageRegression {
             ok(!s.saveAll() && s.isDirtyCell(LOCKED_ID), "real Windows file lock prevents replacement and keeps dirty");
             eq(123L, s.inspectCell(LOCKED_ID).getFluidAmount(fluid()), "old locked file still contains original data");
         } else {
+            verifyUsageHintTranslations();
             verifyLegacyAndSnapshots();
             verifyConcurrentExtractionAndCache();
             verifyStore(root);

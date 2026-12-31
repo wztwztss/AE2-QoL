@@ -13,4 +13,5 @@ tooltip.aeinfinitycell.stats.items=物品
 tooltip.aeinfinitycell.stats.fluids=流体
 tooltip.aeinfinitycell.stats.essentia=源质
 tooltip.aeinfinitycell.stats.eu=EU
-tooltip.aeinfinitycell.stats.hint=按住 Ctrl 显示科学计数法 | NEI 中按 U 查看明细
+tooltip.aeinfinitycell.stats.hint=按住 Ctrl 显示科学计数法
+tooltip.aeinfinitycell.stats.hint.nei=按住 Ctrl 显示科学计数法 | NEI 中按 %s 查看明细
